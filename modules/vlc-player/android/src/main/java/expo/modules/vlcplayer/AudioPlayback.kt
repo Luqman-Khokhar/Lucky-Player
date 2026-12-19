@@ -187,6 +187,26 @@ object AudioPlayback {
     publish(force = true)
   }
 
+  /** Removes every queued track whose uri is in [uris]; when the playing one goes, steps to the next like [queueRemove]. */
+  fun queueRemoveUris(uris: Set<String>) {
+    if (uris.isEmpty() || queue.none { it.uri in uris }) return
+    val survivorsBefore = queue.withIndex().count { (i, item) -> i < currentIndex && item.uri !in uris }
+    val removedCurrent = current?.let { it.uri in uris } == true
+    queue = queue.filter { it.uri !in uris }.toMutableList()
+    unshuffled = unshuffled.filter { it.uri !in uris }
+    queueVersion++
+    if (queue.isEmpty()) {
+      stop()
+      return
+    }
+    currentIndex = if (removedCurrent) survivorsBefore.coerceAtMost(queue.size - 1) else survivorsBefore
+    if (removedCurrent) {
+      openCurrent(0, autoPlay = playing)
+      return
+    }
+    publish(force = true)
+  }
+
   /** The queue in play order, for the queue screen. */
   fun queueSnapshot(): List<Map<String, Any?>> = queue.mapIndexed { index, item ->
     mapOf(
