@@ -334,6 +334,47 @@ export type CastPlayback = {
 /** `mute` and `unmute` apply to mirroring only. */
 export type CastControlAction = 'play' | 'pause' | 'seek' | 'stop' | 'mute' | 'unmute';
 
+export type MediaKind = 'video' | 'audio';
+
+export type MediaCapabilities = {
+  apiLevel: number;
+  canDeleteMediaStore: boolean;
+  canRenameMediaStore: boolean;
+};
+
+/** Codes the media delete and rename functions reject with (the rest of a result carries them per file). */
+export type MediaOpErrorCode =
+  | 'ERR_INVALID_URI'
+  | 'ERR_TOO_MANY'
+  | 'ERR_IN_PROGRESS'
+  | 'ERR_NOT_DELETED'
+  | 'ERR_NAME_INVALID'
+  | 'ERR_EXT_NOT_ALLOWED'
+  | 'ERR_NAME_EXISTS'
+  | 'ERR_PERMISSION_DENIED'
+  | 'ERR_NOT_FOUND'
+  | 'ERR_READ_ONLY'
+  | 'ERR_UNSUPPORTED';
+
+export type DeleteMediaResult = {
+  deleted: string[];
+  failed: { uri: string; code: string }[];
+  /** The user declined the system prompt; chunks not yet asked about were skipped. */
+  cancelled: boolean;
+};
+
+export type RenameMediaResult = {
+  uri: string;
+  /** Display name now stored by MediaStore, with extension. */
+  name: string;
+  mimeType: string;
+  /** Epoch milliseconds, same unit as ScannedVideo.modifiedAt */
+  modifiedAt: number;
+  size: number;
+  /** The name MediaStore actually kept when it differs from the requested one, else null. */
+  renamedTo: string | null;
+};
+
 export type MediaInfo = {
   duration: number;
   video: VideoTrackInfo[];

@@ -18,6 +18,11 @@ import type {
   ScannedVideo,
   SoundEffectsStatus,
   EqualizerInfo,
+  DeleteMediaResult,
+  MediaCapabilities,
+  MediaKind,
+  MediaOpErrorCode,
+  RenameMediaResult,
 } from './VlcPlayer.types';
 
 type VlcPlayerModuleEvents = {
@@ -136,6 +141,90 @@ declare class VlcPlayerModule extends NativeModule<VlcPlayerModuleEvents> {
    * plays is sent too, which needs the microphone permission. Rejects with ERR_DENIED when the prompt is refused.
    */
   startScreenCast(receiverId: string, withAudio: boolean): Promise<void>;
+
+  /** Optional: an app build from before media delete and rename does not have these. Use the wrappers below. */
+  getMediaCapabilities?(): Promise<MediaCapabilities>;
+  deleteMedia?(uris: string[], kind: MediaKind): Promise<DeleteMediaResult>;
+  renameMedia?(uri: string, baseName: string, extension: string, kind: MediaKind): Promise<RenameMediaResult>;
+  checkMediaExists?(uris: string[]): Promise<string[]>;
+  audioQueueRemoveUris?(urisJson: string): Promise<void>;
 }
 
-export default requireNativeModule<VlcPlayerModule>('VlcPlayer');
+const VlcPlayer = requireNativeModule<VlcPlayerModule>('VlcPlayer');
+
+export default VlcPlayer;
+
+const UNSUPPORTED_CAPABILITIES: MediaCapabilities = { apiLevel: 0, canDeleteMediaStore: false, canRenameMediaStore: false };
+
+/** Error from a media delete or rename call; `code` is one of MediaOpErrorCode (or an unknown native code). */
+export class MediaOpError extends Error {
+  readonly code: MediaOpErrorCode | string;
+
+  constructor(code: MediaOpErrorCode | string, message: string) {
+    super(message);
+    this.name = 'MediaOpError';
+    this.code = code;
+  }
+}
+
+function asMediaOpError(error: unknown): MediaOpError {
+  if (error instanceof MediaOpError) return error;
+  const code = (error as { code?: unknown } | null)?.code;
+  const message = error instanceof Error ? error.message : 'Media operation failed';
+  return new MediaOpError(typeof code === 'string' ? code : 'ERR_UNKNOWN', message);
+}
+
+function unsupported(): MediaOpError {
+  return new MediaOpError('ERR_UNSUPPORTED', 'This version of the app cannot change media files');
+}
+
+/** Never rejects: an old build without the native functions, or any failure, reads as unsupported. */
+export async function getMediaCapabilities(): Promise<MediaCapabilities> {
+  if (typeof VlcPlayer.getMediaCapabilities !== 'function') return UNSUPPORTED_CAPABILITIES;
+  try {
+    return await VlcPlayer.getMediaCapabilities();
+  } catch {
+    return UNSUPPORTED_CAPABILITIES;
+  }
+}
+
+/** Permanently deletes MediaStore files after the system confirmation. Rejects with MediaOpError. */
+export async function deleteMedia(uris: string[], kind: MediaKind): Promise<DeleteMediaResult> {
+  if (typeof VlcPlayer.deleteMedia !== 'function') throw unsupported();
+  try {
+    return await VlcPlayer.deleteMedia(uris, kind);
+  } catch (error) {
+    throw asMediaOpError(error);
+  }
+}
+
+/** Renames a MediaStore file (`extension` without the dot). Rejects with MediaOpError. */
+export async function renameMedia(
+  uri: string,
+  baseName: string,
+  extension: string,
+  kind: MediaKind
+): Promise<RenameMediaResult> {
+  if (typeof VlcPlayer.renameMedia !== 'function') throw unsupported();
+  try {
+    return await VlcPlayer.renameMedia(uri, baseName, extension, kind);
+  } catch (error) {
+    throw asMediaOpError(error);
+  }
+}
+
+/** The subset of `uris` MediaStore still lists. Rejects with MediaOpError (ERR_UNSUPPORTED on an old build). */
+export async function checkMediaExists(uris: string[]): Promise<string[]> {
+  if (typeof VlcPlayer.checkMediaExists !== 'function') throw unsupported();
+  try {
+    return await VlcPlayer.checkMediaExists(uris);
+  } catch (error) {
+    throw asMediaOpError(error);
+  }
+}
+
+/** Drops deleted tracks from the music queue; a no-op on an old build. */
+export async function audioQueueRemoveUris(uris: string[]): Promise<void> {
+  if (uris.length === 0 || typeof VlcPlayer.audioQueueRemoveUris !== 'function') return;
+  await VlcPlayer.audioQueueRemoveUris(JSON.stringify(uris));
+}

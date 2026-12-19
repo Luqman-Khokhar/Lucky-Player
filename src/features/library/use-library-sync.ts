@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { useAppDispatch } from '@/store';
-import { resolveLibraryPermission, scanLibrary } from '@/store/library-slice';
+import { reconcilePendingOp } from '@/features/media-actions/reconcile';
+import { libraryChanged, resolveLibraryPermission, scanLibrary } from '@/store/library-slice';
 
 /**
  * Checks video access and rescans on launch and whenever the app returns to the foreground
@@ -20,7 +21,13 @@ export function useLibrarySync() {
         .catch((error: unknown) => console.warn('[library] permission check failed', error));
     };
 
-    refresh(true);
+    // A delete interrupted last time is settled before the first scan.
+    reconcilePendingOp()
+      .then((count) => {
+        if (count > 0) dispatch(libraryChanged());
+      })
+      .catch((error: unknown) => console.warn('[library] pending media operation not settled', error))
+      .finally(() => refresh(true));
     const subscription = AppState.addEventListener('change', (status) => {
       if (status === 'active') refresh(false);
     });
