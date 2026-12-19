@@ -17,6 +17,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.Surface
 import android.view.WindowManager
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Mirrors the phone screen to a laptop: the screen goes through a virtual display into the H.264 encoder, and what
@@ -36,6 +37,10 @@ internal class ScreenCastSession(
   @Volatile
   private var bufferedAheadMs = 0L
 
+  // Release runs once however many paths (Android, a failing thread, the app) ask for it, and the error is reported once.
+  private val released = AtomicBoolean(false)
+  private val errorReported = AtomicBoolean(false)
+
   /** Paused mirroring keeps the capture open but sends nothing, so the phone stops working and the laptop holds. */
   @Volatile
   var paused = false
@@ -54,7 +59,10 @@ internal class ScreenCastSession(
   private var inputSurface: Surface? = null
   private var virtualDisplay: android.hardware.display.VirtualDisplay? = null
   private var recorder: AudioRecord? = null
+  @Volatile
   private var videoThread: Thread? = null
+
+  @Volatile
   private var audioThread: Thread? = null
 
   // Guarded by lock.
@@ -69,27 +77,37 @@ internal class ScreenCastSession(
   private val projectionCallback = object : MediaProjection.Callback() {
     override fun onStop() {
       Log.i(TAG, "Screen capture stopped by Android")
-      if (running) listener.onEnded()
-      stop()
+      if (running && !released.get()) listener.onEnded()
+      release()
     }
   }
 
   @Throws(IllegalStateException::class)
   fun start() {
-    if (running) return
+    if (running || released.get()) return
     running = true
+    try {
+      startCapture()
+    } catch (e: Exception) {
+      // Whatever was already created (encoder, virtual display, recorder) goes with it; the caller reports the failure.
+      release()
+      throw IllegalStateException("Screen capture could not start", e)
+    }
+  }
+
+  private fun startCapture() {
     // The service already claimed the projection type, which Android 14+ requires before any capture.
     // Android also requires the callback before a virtual display exists.
     projection.registerCallback(projectionCallback, handler)
     val size = captureSize()
     val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    videoEncoder = encoder
     val format = videoFormatFor(size.first, size.second)
     videoBitrate = format.getInteger(MediaFormat.KEY_BIT_RATE)
     encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
     val surface = encoder.createInputSurface()
-    encoder.start()
-    videoEncoder = encoder
     inputSurface = surface
+    encoder.start()
     virtualDisplay = projection.createVirtualDisplay(
       "LuckyPlayerCast",
       size.first,
@@ -107,14 +125,22 @@ internal class ScreenCastSession(
     if (withAudio) startAudio()
   }
 
+  /** Asks the capture to end and frees everything; safe to call again and from any thread. */
   fun stop() {
-    if (!running) return
     running = false
-    videoThread?.join(STOP_TIMEOUT_MS)
-    audioThread?.join(STOP_TIMEOUT_MS)
+    release()
+  }
+
+  private fun release() {
+    if (!released.compareAndSet(false, true)) return
+    running = false
+    runCatching { projection.unregisterCallback(projectionCallback) }
+    // Never wait for the thread that is doing the releasing.
+    val current = Thread.currentThread()
+    videoThread?.takeIf { it !== current }?.let { runCatching { it.join(STOP_TIMEOUT_MS) } }
+    audioThread?.takeIf { it !== current }?.let { runCatching { it.join(STOP_TIMEOUT_MS) } }
     videoThread = null
     audioThread = null
-    runCatching { projection.unregisterCallback(projectionCallback) }
     runCatching { virtualDisplay?.release() }
     runCatching { recorder?.stop() }
     runCatching { recorder?.release() }
@@ -178,12 +204,13 @@ internal class ScreenCastSession(
       .setBufferSizeInBytes(maxOf(minimum, AUDIO_BUFFER_BYTES))
       .setAudioPlaybackCaptureConfig(configuration)
       .build()
+    // Kept as soon as they exist, so a failure further down still releases them.
+    recorder = record
     val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+    audioEncoder = encoder
     encoder.configure(audioFormatFor(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
     encoder.start()
     record.startRecording()
-    recorder = record
-    audioEncoder = encoder
     audioThread = Thread({ guard("audio") { captureAudio(record, encoder) } }, "cast-screen-audio").apply {
       isDaemon = true
       start()
@@ -198,8 +225,10 @@ internal class ScreenCastSession(
       if (!running) return
       Log.w(TAG, "Screen sharing $what failed", e)
       running = false
-      listener.onError("Screen sharing stopped because the phone could not keep capturing.")
-      handler.post { stop() }
+      if (errorReported.compareAndSet(false, true)) {
+        listener.onError("Screen sharing stopped because the phone could not keep capturing.")
+      }
+      handler.post { release() }
     }
   }
 
