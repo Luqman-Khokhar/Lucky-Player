@@ -300,6 +300,7 @@ object AudioPlayback {
     loadedUri = null
     releaseArt()
     audioFocus?.abandon()
+    audioFocus = null
     session?.let {
       it.isActive = false
       it.release()
@@ -383,7 +384,7 @@ object AudioPlayback {
     val created = MediaPlayer(instance)
     created.setEventListener { event -> onPlayerEvent(event) }
     player = created
-    audioFocus = PlaybackAudioFocus(context) { change -> onFocusChange(change) }
+    audioFocus = PlaybackAudioFocus(context, android.media.AudioAttributes.CONTENT_TYPE_MUSIC) { change -> onFocusChange(change) }
     session = MediaSession(context, SESSION_TAG).apply {
       setCallback(sessionCallback, mainHandler)
       isActive = true
