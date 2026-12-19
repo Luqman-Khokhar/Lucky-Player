@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -23,6 +23,8 @@ import VlcPlayer, { type RepeatMode } from '@modules/vlc-player';
 import { AlbumArt } from './album-art';
 
 const SEEK_STEP_MS = 1000;
+/** Drags send at most one native seek per interval; the last value is always sent. */
+const SEEK_THROTTLE_MS = 100;
 const ART_MAX_WIDTH = 360;
 
 /** Downward travel, or fling speed, that closes the player back to the mini-player. */
@@ -117,10 +119,20 @@ export function NowPlayingScreen() {
     return { opacity: (1 - progress) * SCRIM_OPACITY };
   });
 
+  const seekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSeek = useRef<number | null>(null);
+
   const scrub = useCallback(
     (value: number) => {
       dispatch(audioScrubbed(value));
-      VlcPlayer.audioSeek(value).catch(warn('seek'));
+      pendingSeek.current = value;
+      if (seekTimer.current) return;
+      seekTimer.current = setTimeout(() => {
+        seekTimer.current = null;
+        const target = pendingSeek.current;
+        pendingSeek.current = null;
+        if (target != null) VlcPlayer.audioSeek(target).catch(warn('seek'));
+      }, SEEK_THROTTLE_MS);
     },
     [dispatch]
   );

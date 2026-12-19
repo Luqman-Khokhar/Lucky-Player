@@ -41,7 +41,15 @@ class AudioPlaybackService : Service() {
       ACTION_NEXT -> AudioPlayback.next()
       ACTION_PREVIOUS -> AudioPlayback.previous()
       ACTION_STOP -> {
+        // Started via startForegroundService, so startForeground must run before this service may stop.
+        showNotification()
         AudioPlayback.stop()
+        try {
+          stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (e: RuntimeException) {
+          Log.w(TAG, "Could not leave the foreground", e)
+        }
+        stopSelf()
         return START_NOT_STICKY
       }
     }

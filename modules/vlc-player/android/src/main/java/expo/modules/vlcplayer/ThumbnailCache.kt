@@ -41,6 +41,8 @@ object ThumbnailCache {
       null
     } catch (e: RuntimeException) {
       null // SecurityException, IllegalArgumentException from unreadable or corrupt files
+    } catch (e: OutOfMemoryError) {
+      null // A huge embedded picture: skip it rather than crash the app
     }
   }
 
@@ -61,6 +63,16 @@ object ThumbnailCache {
     return total
   }
 
+  /** Decodes embedded art at the smallest power-of-two reduction that still covers [width], so a 4000px cover never loads in full. */
+  private fun decodeSampled(bytes: ByteArray, width: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= width) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+  }
+
   private fun load(context: Context, uri: Uri, width: Int, artwork: Boolean): Bitmap? {
     if (Build.VERSION.SDK_INT >= 29 && uri.authority == "media") {
       try {
@@ -74,7 +86,7 @@ object ThumbnailCache {
     return try {
       retriever.setDataSource(context, uri)
       val source = if (artwork) {
-        retriever.embeddedPicture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        retriever.embeddedPicture?.let { decodeSampled(it, width) }
       } else {
         retriever.getFrameAtTime(FRAME_TIME_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
       } ?: return null

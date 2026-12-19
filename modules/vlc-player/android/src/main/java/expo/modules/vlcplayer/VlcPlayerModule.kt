@@ -6,6 +6,7 @@ import android.content.Context
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.vlcplayer.cast.CastService
@@ -51,6 +52,8 @@ class VlcPlayerModule : Module() {
       CastSession.listener = null
       CastSession.playbackListener = null
       AudioPlayback.listener = null
+      thumbnailExecutor.shutdown()
+      scanExecutor.shutdown()
     }
 
     AsyncFunction("castMedia") { receiverId: String, uri: String, title: String, startMs: Double, durationMs: Double, promise: Promise ->
@@ -139,41 +142,41 @@ class VlcPlayerModule : Module() {
 
     AsyncFunction("audioSetQueue") { queueJson: String, startIndex: Int, positionMs: Double, autoPlay: Boolean ->
       AudioPlayback.setQueue(context, queueJson, startIndex, positionMs.toLong(), autoPlay)
-    }
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("audioQueueAdd") { queueJson: String, playNext: Boolean ->
       AudioPlayback.queueAdd(context, queueJson, playNext)
-    }
+    }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioQueueMove") { from: Int, to: Int -> AudioPlayback.queueMove(from, to) }
+    AsyncFunction("audioQueueMove") { from: Int, to: Int -> AudioPlayback.queueMove(from, to) }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioQueueRemove") { index: Int -> AudioPlayback.queueRemove(index) }
+    AsyncFunction("audioQueueRemove") { index: Int -> AudioPlayback.queueRemove(index) }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("getAudioQueue") { AudioPlayback.queueSnapshot() }
+    AsyncFunction("getAudioQueue") { AudioPlayback.queueSnapshot() }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioPlay") { AudioPlayback.play() }
+    AsyncFunction("audioPlay") { AudioPlayback.play() }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioPause") { AudioPlayback.pause() }
+    AsyncFunction("audioPause") { AudioPlayback.pause() }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioToggle") { AudioPlayback.toggle() }
+    AsyncFunction("audioToggle") { AudioPlayback.toggle() }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioNext") { AudioPlayback.next() }
+    AsyncFunction("audioNext") { AudioPlayback.next() }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioPrevious") { AudioPlayback.previous() }
+    AsyncFunction("audioPrevious") { AudioPlayback.previous() }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioPlayIndex") { index: Int -> AudioPlayback.playIndex(index) }
+    AsyncFunction("audioPlayIndex") { index: Int -> AudioPlayback.playIndex(index) }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioSeek") { positionMs: Double -> AudioPlayback.seek(positionMs.toLong()) }
+    AsyncFunction("audioSeek") { positionMs: Double -> AudioPlayback.seek(positionMs.toLong()) }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioSetRepeat") { mode: String -> AudioPlayback.setRepeat(mode) }
+    AsyncFunction("audioSetRepeat") { mode: String -> AudioPlayback.setRepeat(mode) }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioSetShuffle") { enabled: Boolean -> AudioPlayback.setShuffle(enabled) }
+    AsyncFunction("audioSetShuffle") { enabled: Boolean -> AudioPlayback.setShuffle(enabled) }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioSetRate") { rate: Double -> AudioPlayback.setRate(rate.toFloat()) }
+    AsyncFunction("audioSetRate") { rate: Double -> AudioPlayback.setRate(rate.toFloat()) }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("audioStop") { AudioPlayback.stop() }
+    AsyncFunction("audioStop") { AudioPlayback.stop() }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("getAudioState") { AudioPlayback.state() }
+    AsyncFunction("getAudioState") { AudioPlayback.state() }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("scanAudio") { promise: Promise ->
       val appContext = context
@@ -191,14 +194,22 @@ class VlcPlayerModule : Module() {
     AsyncFunction("getAlbumArt") { uri: String, key: String, width: Int, promise: Promise ->
       val appContext = context
       thumbnailExecutor.execute {
-        promise.resolve(ThumbnailCache.get(appContext, uri, key, width, artwork = true))
+        try {
+          promise.resolve(ThumbnailCache.get(appContext, uri, key, width, artwork = true))
+        } catch (_: Throwable) {
+          promise.resolve(null)
+        }
       }
     }
 
     AsyncFunction("getThumbnail") { uri: String, key: String, width: Int, promise: Promise ->
       val appContext = context
       thumbnailExecutor.execute {
-        promise.resolve(ThumbnailCache.get(appContext, uri, key, width))
+        try {
+          promise.resolve(ThumbnailCache.get(appContext, uri, key, width))
+        } catch (_: Throwable) {
+          promise.resolve(null)
+        }
       }
     }
 
