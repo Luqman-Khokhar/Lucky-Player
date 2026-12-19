@@ -52,6 +52,8 @@ class VlcPlayerModule : Module() {
       CastSession.listener = null
       CastSession.playbackListener = null
       AudioPlayback.listener = null
+      thumbnailExecutor.shutdown()
+      scanExecutor.shutdown()
     }
 
     AsyncFunction("castMedia") { receiverId: String, uri: String, title: String, startMs: Double, durationMs: Double, promise: Promise ->
@@ -192,14 +194,22 @@ class VlcPlayerModule : Module() {
     AsyncFunction("getAlbumArt") { uri: String, key: String, width: Int, promise: Promise ->
       val appContext = context
       thumbnailExecutor.execute {
-        promise.resolve(ThumbnailCache.get(appContext, uri, key, width, artwork = true))
+        try {
+          promise.resolve(ThumbnailCache.get(appContext, uri, key, width, artwork = true))
+        } catch (_: Throwable) {
+          promise.resolve(null)
+        }
       }
     }
 
     AsyncFunction("getThumbnail") { uri: String, key: String, width: Int, promise: Promise ->
       val appContext = context
       thumbnailExecutor.execute {
-        promise.resolve(ThumbnailCache.get(appContext, uri, key, width))
+        try {
+          promise.resolve(ThumbnailCache.get(appContext, uri, key, width))
+        } catch (_: Throwable) {
+          promise.resolve(null)
+        }
       }
     }
 
