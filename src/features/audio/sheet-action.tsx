@@ -13,10 +13,11 @@ type SheetActionProps = {
   destructive?: boolean;
   /** Shows a tick on the right, for rows that toggle. */
   selected?: boolean;
+  disabled?: boolean;
 };
 
 /** One tappable row inside a bottom sheet. */
-export function SheetAction({ icon, label, hint, onPress, destructive = false, selected }: SheetActionProps) {
+export function SheetAction({ icon, label, hint, onPress, destructive = false, selected, disabled = false }: SheetActionProps) {
   const theme = useTheme();
   const color = destructive ? theme.danger : theme.text;
 
@@ -24,9 +25,10 @@ export function SheetAction({ icon, label, hint, onPress, destructive = false, s
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={hint ? `${label}. ${hint}` : label}
-      accessibilityState={selected === undefined ? undefined : { selected }}
+      accessibilityState={selected === undefined && !disabled ? undefined : { selected, disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.backgroundElement }]}>
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.backgroundElement }, disabled && styles.disabled]}>
       <Icon name={icon} size={22} color={destructive ? theme.danger : theme.textSecondary} />
       <View style={styles.text}>
         <ThemedText type="small" numberOfLines={1} style={[styles.label, { color }]}>
@@ -57,5 +59,8 @@ const styles = StyleSheet.create({
   },
   label: {
     fontWeight: 600,
+  },
+  disabled: {
+    opacity: 0.5,
   },
 });
