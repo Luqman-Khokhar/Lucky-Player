@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
+import { shallowEqual } from 'react-redux';
+
 import { useAppSelector } from '@/store';
 import VlcPlayer, {
   type AspectMode,
@@ -15,6 +17,7 @@ import VlcPlayer, {
 import type { PlayerSettingsActions, PlayerSettingsValues } from './settings-sheet/settings-types';
 import { usePictureInPicture } from './use-picture-in-picture';
 import { usePlaybackSession } from './use-playback-session';
+import { createProgressStore } from './progress-store';
 
 const NOTICE_MS = 4000;
 const BOOST_RATE = 2;
@@ -24,7 +27,16 @@ type Handler<K extends keyof VlcPlayerViewProps> = NonNullable<VlcPlayerViewProp
 
 /** Owns playback state for one video and exposes native view props plus user actions. */
 export function usePlayerController(uri: string | undefined, onEnded?: () => void) {
-  const settings = useAppSelector((state) => state.settings);
+  const settings = useAppSelector(
+    (state) => ({
+      hwDecoding: state.settings.hwDecoding,
+      resumePlayback: state.settings.resumePlayback,
+      seekStepSec: state.settings.seekStepSec,
+      defaultAspect: state.settings.defaultAspect,
+      matchFrameRate: state.settings.matchFrameRate,
+    }),
+    shallowEqual
+  );
   const { width, height } = useWindowDimensions();
   const { prepared, progressRef, reportProgress, markEnded, rememberFallback, restartFromCurrent, saveChoices } =
     usePlaybackSession(uri, settings);
@@ -33,7 +45,7 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
   const [attempt, setAttempt] = useState(0);
   const [playbackState, setPlaybackState] = useState<PlaybackState>('opening');
   const [paused, setPaused] = useState(false);
-  const [progress, setProgress] = useState({ position: 0, duration: 0 });
+  const [progressStore] = useState(createProgressStore);
   const [media, setMedia] = useState<MediaSummary | null>(null);
   const [tracks, setTracks] = useState<PlayerTracks | null>(null);
   const [audioTrack, setAudioTrack] = useState<number>();
@@ -81,10 +93,10 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
       const { duration } = progressRef.current;
       const target = Math.max(0, duration > 0 ? Math.min(positionMs, duration) : positionMs);
       reportProgress(target, duration);
-      setProgress({ position: target, duration });
+      progressStore.set({ position: target, duration });
       playerRef.current?.seek(target).catch(() => undefined);
     },
-    [progressRef, reportProgress]
+    [progressRef, progressStore, reportProgress]
   );
 
   const skip = useCallback((deltaMs: number) => seekTo(progressRef.current.position + deltaMs), [progressRef, seekTo]);
@@ -100,14 +112,14 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
     (positionMs: number) => {
       const { duration } = progressRef.current;
       reportProgress(positionMs, duration);
-      setProgress({ position: positionMs, duration });
+      progressStore.set({ position: positionMs, duration });
       setPaused(false);
       setError(null);
       setPlaybackState('opening');
       restartFromCurrent();
       setAttempt((value) => value + 1);
     },
-    [progressRef, reportProgress, restartFromCurrent]
+    [progressRef, progressStore, reportProgress, restartFromCurrent]
   );
 
   const retry = useCallback(() => {
@@ -136,21 +148,23 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
       hardware: nativeEvent.hardwareDecoding,
     });
     reportProgress(progressRef.current.position, nativeEvent.duration);
-    setProgress((current) => ({ ...current, duration: nativeEvent.duration }));
+    progressStore.set({ position: progressRef.current.position, duration: nativeEvent.duration });
   };
   const onProgress: Handler<'onProgress'> = ({ nativeEvent }) => {
     reportProgress(nativeEvent.position, nativeEvent.duration);
-    setProgress(nativeEvent);
+    progressStore.set({ position: nativeEvent.position, duration: nativeEvent.duration });
   };
   const onPlaybackStateChange: Handler<'onPlaybackStateChange'> = ({ nativeEvent }) => setPlaybackState(nativeEvent.state);
   const onTracksChanged: Handler<'onTracksChanged'> = ({ nativeEvent }) => setTracks(nativeEvent);
   const onEnd: Handler<'onEnd'> = () => {
     markEnded();
+    progressStore.set(progressRef.current);
     setPaused(true);
     onEnded?.();
   };
   const onDecoderFallback: Handler<'onDecoderFallback'> = ({ nativeEvent }) => {
     rememberFallback(nativeEvent);
+    progressStore.set(progressRef.current);
     setMedia((current) => current && { ...current, hardware: false });
     setNotice(`Hardware decoder failed${nativeEvent.codec ? ` for ${nativeEvent.codec}` : ''}. Switched to software.`);
   };
@@ -261,7 +275,8 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
     playerKey: attempt,
     playerRef,
     playerProps,
-    state: { playbackState, paused, progress, media, error, notice, settingsValues, zoom },
+    progress: progressStore,
+    state: { playbackState, paused, media, error, notice, settingsValues, zoom },
     skipMs: settings.seekStepSec * 1000,
     getProgress,
     setZoom,

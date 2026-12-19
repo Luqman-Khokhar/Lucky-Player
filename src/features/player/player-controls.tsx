@@ -10,6 +10,7 @@ import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import { formatTime } from './format-time';
+import { useProgressValue, type ProgressStore } from './progress-store';
 import { SeekBar } from './seek-bar';
 
 const FADE_MS = 200;
@@ -26,8 +27,7 @@ export type PlayerControlsProps = {
   title: string;
   subtitle: string;
   paused: boolean;
-  position: number;
-  duration: number;
+  progress: ProgressStore;
   skipMs: number;
   hasPrevious: boolean;
   hasNext: boolean;
@@ -51,8 +51,23 @@ export type PlayerControlsProps = {
   onInteraction: () => void;
 };
 
+/** Re-renders once a second, when the shown text changes, rather than on every progress event. */
+function TimeLabel({ progress }: { progress: ProgressStore }) {
+  const theme = useTheme();
+  const position = useProgressValue(progress, (p) => formatTime(p.position));
+  const duration = useProgressValue(progress, (p) => formatTime(p.duration));
+  return (
+    <ThemedText type="smallBold" style={[styles.time, { color: theme.playerText }]}>
+      {position}
+      <ThemedText type="smallBold" style={{ color: theme.playerTextSecondary }}>
+        {` / ${duration}`}
+      </ThemedText>
+    </ThemedText>
+  );
+}
+
 export function PlayerControls(props: PlayerControlsProps) {
-  const { visible, locked, paused, position, duration, skipMs, onInteraction } = props;
+  const { visible, locked, paused, progress, skipMs, onInteraction } = props;
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -175,12 +190,7 @@ export function PlayerControls(props: PlayerControlsProps) {
           </View>
 
           <View style={[styles.bottomPanel, { backgroundColor: theme.playerScrim }]}>
-            <ThemedText type="smallBold" style={[styles.time, { color: theme.playerText }]}>
-              {formatTime(position)}
-              <ThemedText type="smallBold" style={{ color: theme.playerTextSecondary }}>
-                {` / ${formatTime(duration)}`}
-              </ThemedText>
-            </ThemedText>
+            <TimeLabel progress={progress} />
             <View style={styles.seekRow}>
               <IconButton
                 icon="skip_previous"
@@ -189,7 +199,7 @@ export function PlayerControls(props: PlayerControlsProps) {
                 {...colors}
                 onPress={withInteraction(props.onPrevious)}
               />
-              <SeekBar position={position} duration={duration} skipMs={skipMs} onSeek={props.onSeek} onScrub={onInteraction} />
+              <SeekBar store={progress} skipMs={skipMs} onSeek={props.onSeek} onScrub={onInteraction} />
               <IconButton
                 icon="skip_next"
                 label="Next video"

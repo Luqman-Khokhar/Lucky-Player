@@ -150,8 +150,7 @@ export function PlayerSession(props: PlayerSessionProps) {
         title={title}
         subtitle={subtitle}
         paused={state.paused}
-        position={state.progress.position}
-        duration={state.progress.duration}
+        progress={player.progress}
         skipMs={player.skipMs}
         hasPrevious={onPrevious !== undefined}
         hasNext={onNext !== undefined}
