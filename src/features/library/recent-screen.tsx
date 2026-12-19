@@ -5,9 +5,13 @@ import { StyleSheet } from 'react-native';
 
 import { ThemedView } from '@/components/themed-view';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { SelectionBar } from '@/components/ui/selection-bar';
 import { StateView } from '@/components/ui/state-view';
 import { Spacing } from '@/constants/theme';
 import { listRecent, type LibraryVideo } from '@/db';
+import { MediaOpNotice } from '@/features/media-actions/media-op-notice';
+import { useMediaOpsUi } from '@/features/media-actions/use-media-ops-ui';
+import { VideoOpsSheets } from '@/features/media-actions/video-ops-sheets';
 import { formatCount } from '@/utils/format';
 
 import type { LibrarySectionProps } from './library-section';
@@ -33,6 +37,8 @@ export function RecentScreen({ segments, onBrowseFolders }: RecentScreenProps) {
   const recent = useLibraryQuery('recent', () => listRecent(RECENT_LIMIT));
   const playVideo = usePlayVideo();
   const miniPlayerInset = useMiniPlayerInset();
+
+  const ui = useMediaOpsUi('video', recent.data);
 
   const play = useCallback((video: LibraryVideo) => playVideo(video, recent.data ?? []), [playVideo, recent.data]);
 
@@ -64,8 +70,16 @@ export function RecentScreen({ segments, onBrowseFolders }: RecentScreenProps) {
         data={recent.data}
         keyExtractor={(video) => video.uri}
         renderItem={({ item }) => (
-          <VideoRow video={item} showFolder onPress={play} onToggleFavorite={toggleFavorite} />
+          <VideoRow
+            video={item}
+            showFolder
+            onPress={play}
+            onToggleFavorite={toggleFavorite}
+            selected={ui.selection.selected.has(item.uri)}
+            {...ui.rowProps}
+          />
         )}
+        extraData={ui.extraData}
         contentContainerStyle={[styles.list, { paddingBottom: styles.list.paddingBottom + miniPlayerInset }]}
       />
     );
@@ -73,15 +87,21 @@ export function RecentScreen({ segments, onBrowseFolders }: RecentScreenProps) {
 
   return (
     <ThemedView style={styles.root}>
-      <ScreenHeader
-        title="Continue watching"
-        subtitle={recent.data?.length ? formatCount(recent.data.length, 'video') : undefined}
-      />
+      {ui.bar ? (
+        <SelectionBar {...ui.bar} />
+      ) : (
+        <ScreenHeader
+          title="Continue watching"
+          subtitle={recent.data?.length ? formatCount(recent.data.length, 'video') : undefined}
+        />
+      )}
       {segments}
       <PermissionGate>
         {recent.data !== null && recent.error ? <QueryErrorBanner message={recent.error} onRetry={recent.reload} /> : null}
+        <MediaOpNotice {...ui.notice} />
         {renderBody()}
       </PermissionGate>
+      <VideoOpsSheets ui={ui} onToggleFavorite={toggleFavorite} />
     </ThemedView>
   );
 }
