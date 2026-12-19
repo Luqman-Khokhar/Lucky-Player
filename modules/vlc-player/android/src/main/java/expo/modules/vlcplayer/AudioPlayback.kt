@@ -60,6 +60,11 @@ object AudioPlayback {
     Thread(runnable, "vlc-audio").apply { isDaemon = true }
   }
 
+  // Album art decoding can take a while; kept off the libVLC worker so it never delays opening a track.
+  private val artWorker: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "audio-art").apply { isDaemon = true }
+  }
+
   private var appContext: Context? = null
   private var libVLC: LibVLC? = null
   private var player: MediaPlayer? = null
@@ -344,7 +349,7 @@ object AudioPlayback {
     playing = autoPlay
     loading = true
     pausedByFocusLoss = false
-    loadArt(context, item)
+    if (artBitmapKey != artKeyOf(item)) releaseArt()
     updateSessionMetadata(item)
     publish(force = true)
     AudioPlaybackService.start(context)
@@ -374,6 +379,7 @@ object AudioPlayback {
       if (!autoPlay) activePlayer.pause()
       postIfCurrent(gen) { loading = false }
     }
+    loadArt(context, item)
   }
 
   private fun ensurePlayer(context: Context) {
@@ -533,16 +539,16 @@ object AudioPlayback {
 
   /** Album art for the lock screen and the notification. Decoded off the main thread. */
   private fun loadArt(context: Context, item: AudioItem) {
-    if (artBitmapKey == item.artKey) return
+    val key = artKeyOf(item)
+    if (artBitmapKey == key) return
     releaseArt()
-    artBitmapKey = item.artKey
+    artBitmapKey = key
     val gen = generation
-    worker.execute {
-      val key = item.artKey.ifEmpty { "q${item.uri.hashCode()}" }
+    artWorker.execute {
       val path = ThumbnailCache.get(context, item.uri, key, ART_WIDTH, artwork = item.artwork)
       val bitmap = path?.let { BitmapFactory.decodeFile(Uri.parse(it).path) }
       mainHandler.post {
-        if (gen != generation || artBitmapKey != item.artKey) {
+        if (gen != generation || artBitmapKey != key) {
           bitmap?.recycle()
           return@post
         }
@@ -552,6 +558,8 @@ object AudioPlayback {
       }
     }
   }
+
+  private fun artKeyOf(item: AudioItem): String = item.artKey.ifEmpty { "q${item.uri.hashCode()}" }
 
   internal fun artwork(): Bitmap? = artBitmap
 
