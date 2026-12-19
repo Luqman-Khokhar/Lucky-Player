@@ -19,6 +19,8 @@ export type LibraryVideo = {
   height: number;
   modifiedAt: number;
   favorite: boolean;
+  /** 'mediastore' rows can be deleted and renamed; folder-picker ('saf') rows are read-only. */
+  source: string;
   /** Saved resume position in ms, 0 when never started or finished. */
   position: number;
   thumbnailKey: string;
@@ -52,7 +54,7 @@ const VISIBLE = `v.deleted_at IS NULL AND v.hidden = 0 AND NOT (v.source = 'saf'
 
 const VIDEO_SELECT = `
   SELECT v.uri, v.name, v.folder AS folderName, v.bucket_id AS bucketId, v.size, v.duration, v.width, v.height,
-         v.mtime AS modifiedAt, v.media_id AS mediaId, v.favorite, COALESCE(p.position, 0) AS position
+         v.mtime AS modifiedAt, v.media_id AS mediaId, v.favorite, v.source, COALESCE(p.position, 0) AS position
   FROM videos v LEFT JOIN playback_state p ON p.uri = v.uri`;
 
 const VIDEO_SORT_SQL: Record<VideoSortKey, string> = {

@@ -24,6 +24,8 @@ export type LibraryTrack = {
   duration: number;
   modifiedAt: number;
   favorite: boolean;
+  /** 'mediastore' rows can be deleted and renamed. */
+  source: string;
   /** Saved resume position in ms, 0 when never started or finished. */
   position: number;
   artKey: string;
@@ -69,7 +71,7 @@ const TRACK_SELECT = `
   SELECT a.uri, a.title, a.name, COALESCE(a.artist, '') AS artist, COALESCE(a.album, '') AS album,
          a.album_id AS albumId, COALESCE(a.track_no, 0) AS trackNo, a.folder AS folderName,
          a.bucket_id AS bucketId, a.size, a.duration, a.mtime AS modifiedAt, a.media_id AS mediaId,
-         a.favorite, COALESCE(p.position, 0) AS position
+         a.favorite, a.source, COALESCE(p.position, 0) AS position
   FROM audio a LEFT JOIN playback_state p ON p.uri = a.uri`;
 
 // Untagged tracks sort last instead of first, where an empty string would otherwise put them.
