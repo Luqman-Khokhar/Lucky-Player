@@ -11,6 +11,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.vlcplayer.cast.CastService
 import expo.modules.vlcplayer.cast.CastSession
+import org.json.JSONArray
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -26,6 +27,7 @@ class VlcPlayerModule : Module() {
   private var pendingScreenCast: Promise? = null
   private var pendingScreenReceiver: String? = null
   private var pendingScreenAudio = false
+  @Volatile private var pendingMutation: MediaMutations.Job? = null
 
   private val scanExecutor = Executors.newSingleThreadExecutor()
 
@@ -34,6 +36,20 @@ class VlcPlayerModule : Module() {
 
   // Starting the server binds a socket; kept off the JS and main threads.
   private val castExecutor = Executors.newSingleThreadExecutor()
+
+  /** Shows a MediaStore consent dialog; the result comes back through OnActivityResult to [pendingMutation]. */
+  private fun mutationLauncher() = MediaMutations.Launcher { sender, requestCode, job ->
+    val activity = appContext.currentActivity ?: throw MediaMutations.MediaException("ERR_NO_ACTIVITY", "The app is not in the foreground")
+    pendingMutation = job
+    activity.runOnUiThread {
+      try {
+        activity.startIntentSenderForResult(sender, requestCode, null, 0, 0, 0)
+      } catch (_: Exception) {
+        pendingMutation = null
+        scanExecutor.execute { job.onResult(Activity.RESULT_CANCELED) }
+      }
+    }
+  }
 
   override fun definition() = ModuleDefinition {
     Name("VlcPlayer")
@@ -191,6 +207,80 @@ class VlcPlayerModule : Module() {
 
     AsyncFunction("getAudioState") { AudioPlayback.state() }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("getMediaCapabilities") { MediaMutations.capabilities() }
+
+    AsyncFunction("checkMediaExists") { uris: List<String>, promise: Promise ->
+      val appContext = context
+      scanExecutor.execute {
+        try {
+          promise.resolve(MediaMutations.existing(appContext, uris))
+        } catch (e: SecurityException) {
+          promise.reject("ERR_PERMISSION", "Media access is not granted", e)
+        } catch (e: Exception) {
+          promise.reject("ERR_SCAN", e.message ?: "Could not check the files", e)
+        }
+      }
+    }
+
+    AsyncFunction("deleteMedia") { uris: List<String>, kind: String, promise: Promise ->
+      val appContext = context
+      try {
+        MediaMutations.requireSupported()
+        val items = MediaMutations.parseUris(uris, kind)
+        if (items.isEmpty()) {
+          promise.resolve(mapOf("deleted" to emptyList<String>(), "failed" to emptyList<Map<String, String>>(), "cancelled" to false))
+          return@AsyncFunction
+        }
+        if (!MediaMutations.busy.compareAndSet(false, true)) {
+          promise.reject("ERR_IN_PROGRESS", "Another delete or rename is in progress", null)
+          return@AsyncFunction
+        }
+        val job = MediaMutations.DeleteJob(
+          appContext,
+          kind,
+          items,
+          mutationLauncher(),
+          { result -> promise.resolve(result) },
+          { error -> promise.reject(error.code, error.message ?: "Could not delete", error) }
+        )
+        scanExecutor.execute { job.run() }
+      } catch (e: MediaMutations.MediaException) {
+        promise.reject(e.code, e.message ?: "Could not delete", e)
+      }
+    }
+
+    AsyncFunction("renameMedia") { uri: String, baseName: String, extension: String, kind: String, promise: Promise ->
+      val appContext = context
+      try {
+        MediaMutations.requireSupported()
+        val target = MediaMutations.parseUri(uri, kind)
+        val fileName = MediaMutations.validateName(baseName, extension, kind)
+        if (!MediaMutations.busy.compareAndSet(false, true)) {
+          promise.reject("ERR_IN_PROGRESS", "Another delete or rename is in progress", null)
+          return@AsyncFunction
+        }
+        val job = MediaMutations.RenameJob(
+          appContext,
+          kind,
+          target,
+          fileName,
+          mutationLauncher(),
+          { result -> promise.resolve(result) },
+          { error -> promise.reject(error.code, error.message ?: "Could not rename", error) }
+        )
+        scanExecutor.execute { job.run() }
+      } catch (e: MediaMutations.MediaException) {
+        promise.reject(e.code, e.message ?: "Could not rename", e)
+      }
+    }
+
+    AsyncFunction("audioQueueRemoveUris") { urisJson: String ->
+      val array = JSONArray(urisJson)
+      val uris = HashSet<String>()
+      for (i in 0 until array.length()) uris.add(array.getString(i))
+      AudioPlayback.queueRemoveUris(uris)
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("scanAudio") { promise: Promise ->
       val appContext = context
       scanExecutor.execute {
@@ -314,6 +404,12 @@ class VlcPlayerModule : Module() {
     }
 
     OnActivityResult { _, (requestCode, resultCode, intent) ->
+      if (requestCode == MediaMutations.DELETE_REQUEST_CODE || requestCode == MediaMutations.RENAME_REQUEST_CODE) {
+        val job = pendingMutation ?: return@OnActivityResult
+        pendingMutation = null
+        scanExecutor.execute { job.onResult(resultCode) }
+        return@OnActivityResult
+      }
       if (requestCode == SCREEN_CAST_REQUEST_CODE) {
         val screenPromise = pendingScreenCast ?: return@OnActivityResult
         val receiverId = pendingScreenReceiver.orEmpty()
