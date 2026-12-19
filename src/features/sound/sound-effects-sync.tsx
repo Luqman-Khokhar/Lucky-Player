@@ -18,6 +18,9 @@ function warn(scope: string) {
   return (error: unknown) => console.warn(`[sound] ${scope}`, error);
 }
 
+/** Delays before the three retries of the equalizer query. */
+const EQUALIZER_INFO_RETRY_MS = [1000, 3000, 10000];
+
 const toMillibels = (gainsDb: readonly number[]) => gainsDb.map((db) => Math.round(db * 100));
 
 /** Everything the native side needs to apply the effects and run the notification buttons without JS. */
@@ -46,9 +49,29 @@ export function SoundEffectsSync() {
   const sound = useAppSelector((state) => state.sound);
 
   useEffect(() => {
-    VlcPlayer.getEqualizerInfo()
-      .then((info) => dispatch(equalizerInfoLoaded(info)))
-      .catch(warn('equalizer info'));
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = (attempt: number) => {
+      VlcPlayer.getEqualizerInfo()
+        .then((info) => {
+          if (!cancelled) dispatch(equalizerInfoLoaded(info));
+        })
+        .catch((error: unknown) => {
+          warn('equalizer info')(error);
+          if (cancelled) return;
+          if (attempt < EQUALIZER_INFO_RETRY_MS.length) {
+            timer = setTimeout(() => load(attempt + 1), EQUALIZER_INFO_RETRY_MS[attempt]);
+          } else {
+            // Out of retries: show an error in the panel instead of "checking" forever.
+            dispatch(equalizerInfoLoaded({ ok: false, error: 'the equalizer could not be queried' }));
+          }
+        });
+    };
+    load(0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [dispatch]);
 
   useEffect(() => {
