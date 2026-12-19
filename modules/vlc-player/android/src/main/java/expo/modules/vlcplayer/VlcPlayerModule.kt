@@ -54,6 +54,7 @@ class VlcPlayerModule : Module() {
       AudioPlayback.listener = null
       thumbnailExecutor.shutdown()
       scanExecutor.shutdown()
+      castExecutor.shutdown()
     }
 
     AsyncFunction("castMedia") { receiverId: String, uri: String, title: String, startMs: Double, durationMs: Double, promise: Promise ->
@@ -64,6 +65,12 @@ class VlcPlayerModule : Module() {
           promise.resolve(null)
         } catch (e: CastSession.CastException) {
           promise.reject(e.code, e.message ?: "Could not cast this video", e)
+        } catch (e: InterruptedException) {
+          Thread.currentThread().interrupt()
+          promise.reject("ERR_CAST", "Casting was interrupted", e)
+          throw e
+        } catch (e: Exception) {
+          promise.reject("ERR_CAST", e.message ?: "Could not cast this video", e)
         }
       }
     }
@@ -106,6 +113,12 @@ class VlcPlayerModule : Module() {
         } catch (e: CastSession.NoNetworkException) {
           promise.reject("ERR_NO_NETWORK", "Connect the phone to Wi-Fi or turn on its hotspot", e)
         } catch (e: IOException) {
+          promise.reject("ERR_CAST_SERVER", e.message ?: "Could not start casting", e)
+        } catch (e: InterruptedException) {
+          Thread.currentThread().interrupt()
+          promise.reject("ERR_CAST_SERVER", "Casting was interrupted", e)
+          throw e
+        } catch (e: Exception) {
           promise.reject("ERR_CAST_SERVER", e.message ?: "Could not start casting", e)
         }
       }

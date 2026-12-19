@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Casting state shared by the app, the service and the server: the running server, the laptops connected to it, and
@@ -33,6 +34,10 @@ object CastSession {
   private const val TAG = "CastSession"
   private const val TICK_MS = 5_000L
   private const val MAX_RECEIVERS = 4
+  // A connection that has not said hello, or not entered the code, is cut off after these; pings do not extend them.
+  private const val HELLO_DEADLINE_MS = 15_000L
+  private const val PAIR_DEADLINE_MS = 60_000L
+  private const val PRE_AUTH_MAX_BYTES = 4 * 1024L
   private val PLAYBACK_STATUSES = setOf("loading", "blocked", "buffering", "playing", "paused", "ended", "error")
   // MEDIA_ERR_DECODE and MEDIA_ERR_SRC_NOT_SUPPORTED from a laptop's video element.
   private val DECODE_ERROR_CODES = setOf(3, 4)
@@ -58,6 +63,9 @@ object CastSession {
 
     @Volatile
     var canControl = false
+
+    /** Everything written to this laptop goes through here, so a slow one cannot hold up the others. */
+    val outbox = CastOutbox(socket, CastSession.drainPool) { CastSession.evictSlowReceiver(this) }
   }
 
   /** What one laptop last said about the video it is showing. */
@@ -97,6 +105,9 @@ object CastSession {
     var streamMime: String? = null
   ) {
     val mirroring: Boolean get() = media == null
+
+    /** Bumped whenever a converter is started or dropped; a converter's callbacks are ignored once it is stale. */
+    val generation = AtomicInteger(0)
   }
 
   @Volatile
@@ -110,10 +121,17 @@ object CastSession {
   private val random = SecureRandom()
 
   // Writing to a socket is forbidden on the main thread, and the app's buttons and the notification both call in
-  // from there. One thread keeps every message to a laptop in order, whoever asked for it.
-  private val sender: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+  // from there. Each laptop's outbox drains here, one write at a time per laptop, so its messages stay in order.
+  // At most a few threads exist: one per connected laptop.
+  private val drainPool: ExecutorService = Executors.newCachedThreadPool { runnable ->
     Thread(runnable, "cast-send").apply { isDaemon = true }
   }
+
+  // Seeks and conversion restarts stop and start converters, which blocks; one thread runs them in order.
+  private val control: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "cast-control").apply { isDaemon = true }
+  }
+  private val seekRequests = AtomicInteger(0)
 
   // Guarded by lock.
   private var appContext: Context? = null
@@ -370,10 +388,12 @@ object CastSession {
 
   private fun startTranscode(context: Context, item: Active) {
     val media = item.media ?: return
-    val session = TranscodeSession(context, media, item.positionMs * 1000L, object : TranscodeSession.Listener {
+    val generation = item.generation.incrementAndGet()
+    val startMs = synchronized(lock) { item.positionMs }
+    val session = TranscodeSession(context, media, startMs * 1000L, object : TranscodeSession.Listener {
       override fun onInitSegment(mimeType: String, data: ByteArray) {
         val targets = synchronized(lock) {
-          if (active !== item) return
+          if (active !== item || item.generation.get() != generation) return
           item.initSegment = data
           item.streamMime = mimeType
           currentTargetsLocked(item)
@@ -386,6 +406,7 @@ object CastSession {
       }
 
       override fun onFragment(data: ByteArray) {
+        if (item.generation.get() != generation) return
         val targets = currentTargets(item)
         // Every laptop gets its own copy over the same Wi-Fi, so they share the quality between them.
         item.transcode?.setReceiverCount(targets.size)
@@ -393,12 +414,13 @@ object CastSession {
       }
 
       override fun onEnded() {
+        if (item.generation.get() != generation) return
         broadcast(item, message("stream_end"))
       }
 
       override fun onError(errorMessage: String) {
         val changed = synchronized(lock) {
-          if (active !== item) return@synchronized false
+          if (active !== item || item.generation.get() != generation) return@synchronized false
           item.error = errorMessage
           item.reports.values.forEach { it.status = "error" }
           true
@@ -406,10 +428,13 @@ object CastSession {
         if (changed) emitPlayback()
       }
     })
-    synchronized(lock) {
-      item.streamStartMs = item.positionMs
-      item.transcode = session
+    val replaced = synchronized(lock) {
+      // Another video, a stop or a newer seek got here first: this converter would only run for nobody.
+      if (active !== item || item.generation.get() != generation) return
+      item.streamStartMs = startMs
+      item.transcode.also { item.transcode = session }
     }
+    replaced?.stop()
     session.start()
   }
 
@@ -458,12 +483,11 @@ object CastSession {
       }
       "seek" -> {
         val target = positionMs.coerceAtLeast(0L)
-        when {
-          current.convert -> context?.let { restartTranscode(it, current, target) }
-          !everyoneCanSeek(current) -> context?.let { convertForSeek(it, current, target) }
-          else -> {
-            synchronized(lock) { current.positionMs = target }
-            broadcast(current, message("seek", "ms" to target))
+        // Seeks run one at a time, and only the newest still queued is carried out.
+        val request = seekRequests.incrementAndGet()
+        runCatching {
+          control.execute {
+            if (seekRequests.get() == request) seekTo(context, current, target)
           }
         }
       }
@@ -476,6 +500,18 @@ object CastSession {
     }
   }
 
+  private fun seekTo(context: Context?, item: Active, target: Long) {
+    if (synchronized(lock) { active !== item }) return
+    when {
+      synchronized(lock) { item.convert } -> context?.let { restartTranscode(it, item, target) }
+      !everyoneCanSeek(item) -> context?.let { convertForSeek(it, item, target) }
+      else -> {
+        synchronized(lock) { item.positionMs = target }
+        broadcast(item, message("seek", "ms" to target))
+      }
+    }
+  }
+
   private fun everyoneCanSeek(item: Active): Boolean = synchronized(lock) {
     item.reports.filterKeys { item.targets.contains(it) }.values.all { it.seekable }
   }
@@ -484,9 +520,12 @@ object CastSession {
   private fun restartTranscode(context: Context, item: Active, positionMs: Long) {
     Log.i(TAG, "Seek to $positionMs ms: converting again")
     val previous = synchronized(lock) {
+      if (active !== item) return
       item.positionMs = positionMs
       item.initSegment = null
       item.reports.values.forEach { it.status = "loading" }
+      // The old converter's callbacks are dropped from here on, even while it is still winding down.
+      item.generation.incrementAndGet()
       item.transcode.also { item.transcode = null }
     }
     previous?.stop()
@@ -507,6 +546,7 @@ object CastSession {
     }
     Log.i(TAG, "A laptop cannot seek in ${media.mimeType}; converting from $positionMs ms")
     synchronized(lock) {
+      if (active !== item) return
       item.convert = true
       if (durationMs > 0) item.durationMs = durationMs
       item.positionMs = positionMs
@@ -527,23 +567,29 @@ object CastSession {
     if (context == null) return false
     val media = item.media ?: return false
     item.videoMime?.let { receiver.blockedCodecs.add(it) }
-    val durationMs = try {
-      checkConvertible(context, media)
-    } catch (e: CastException) {
-      synchronized(lock) { item.error = e.message }
-      emitPlayback()
-      return true
+    // Runs in line with seeks, so the two never start converters over each other.
+    val queued = runCatching {
+      control.execute {
+        val durationMs = try {
+          checkConvertible(context, media)
+        } catch (e: CastException) {
+          synchronized(lock) { item.error = e.message }
+          emitPlayback()
+          return@execute
+        }
+        Log.i(TAG, "${receiver.name} could not decode ${item.videoMime}; converting instead")
+        synchronized(lock) {
+          if (active !== item || item.convert) return@execute
+          item.convert = true
+          if (durationMs > 0) item.durationMs = durationMs
+          item.error = null
+        }
+        broadcast(item, message("stop"))
+        startTranscode(context, item)
+        emitPlayback()
+      }
     }
-    Log.i(TAG, "${receiver.name} could not decode ${item.videoMime}; converting instead")
-    synchronized(lock) {
-      item.convert = true
-      if (durationMs > 0) item.durationMs = durationMs
-      item.error = null
-    }
-    broadcast(item, message("stop"))
-    startTranscode(context, item)
-    emitPlayback()
-    return true
+    return queued.isSuccess
   }
 
   // endregion
@@ -691,6 +737,7 @@ object CastSession {
   private fun stopSources(item: Active?) {
     val (transcode, screen) = synchronized(lock) {
       val sources = item?.transcode to item?.screen
+      item?.generation?.incrementAndGet()
       item?.transcode = null
       item?.screen = null
       sources
@@ -713,6 +760,9 @@ object CastSession {
   private fun serveReceiver(socket: CastWebSocket, request: CastHttpServer.Request) {
     var hello: JSONObject? = null
     var receiver: Receiver? = null
+    var awaitingCode = false
+    // Nobody here is trusted yet: a short time to say hello, and only small messages until the code is right.
+    socket.limitUntil(HELLO_DEADLINE_MS, PRE_AUTH_MAX_BYTES)
     try {
       while (true) {
         val text = socket.readText() ?: break
@@ -725,9 +775,21 @@ object CastSession {
           "hello" -> if (receiver == null) {
             hello = incoming
             receiver = onHello(socket, incoming)
+            if (receiver != null) {
+              socket.clearLimits()
+              request.promote()
+            } else if (!awaitingCode) {
+              // Waiting for the code: the deadline is set once, so repeating hello does not stretch it.
+              awaitingCode = true
+              socket.limitUntil(PAIR_DEADLINE_MS, PRE_AUTH_MAX_BYTES)
+            }
           }
           "pair" -> if (receiver == null) {
             receiver = hello?.let { onPair(socket, request, it, incoming.optString("code").trim()) }
+            if (receiver != null) {
+              socket.clearLimits()
+              request.promote()
+            }
           }
           "state" -> receiver?.let { onReceiverState(it, incoming) }
           // A laptop's own controls; only one the phone trusts may move what everyone is watching.
@@ -795,8 +857,11 @@ object CastSession {
       resume = active?.takeIf { it.targets.contains(id) }
       appContext
     }
-    // The same laptop reconnected before its old connection timed out.
-    replaced?.socket?.close()
+    // The same laptop reconnected before its old connection timed out; whatever was still queued for it is dropped.
+    replaced?.let {
+      it.outbox.discard()
+      it.socket.abort()
+    }
     Log.i(TAG, "Laptop connected: ${receiver.name}${if (receiver.allowed) "" else " (waiting for approval)"}")
 
     if (!receiver.allowed) {
@@ -883,7 +948,17 @@ object CastSession {
   private fun tick() {
     val (targets, context) = synchronized(lock) { receivers.values.toList() to appContext }
     val beat = message("heartbeat")
-    targets.forEach { if (!it.socket.sendText(beat)) remove(it) }
+    targets.forEach {
+      // A laptop that stopped reading holds its writer in place; cutting the socket frees the writer.
+      if (it.outbox.abortIfStuck()) {
+        Log.w(TAG, "${it.name} stopped reading; disconnecting it")
+        remove(it)
+      } else if (it.socket.closed) {
+        remove(it)
+      } else {
+        it.outbox.sendHeartbeat(beat)
+      }
+    }
     context ?: return
     // The phone can move to another Wi-Fi or turn its hotspot on or off while casting.
     val latest = CastNetwork.localAddress(context)
@@ -899,22 +974,34 @@ object CastSession {
 
   private fun send(receiver: Receiver?, text: String) {
     val target = receiver ?: return
-    runCatching { sender.execute { target.socket.sendText(text) } }
+    target.outbox.sendText(text)
   }
 
   private fun sendBinary(receiver: Receiver?, data: ByteArray) {
     val target = receiver ?: return
-    runCatching { sender.execute { target.socket.sendBinary(data) } }
+    target.outbox.sendBinary(data)
   }
 
   /** Says goodbye and closes, in that order and off the caller's thread. */
   private fun closeReceiver(receiver: Receiver, farewell: String?) {
-    runCatching {
-      sender.execute {
-        if (farewell != null) receiver.socket.sendText(farewell)
-        receiver.socket.close()
+    receiver.outbox.closeWith(farewell)
+  }
+
+  /**
+   * A laptop whose queue of video overflowed cannot keep up. It is dropped so the others are not held back and the
+   * phone does not keep converting for it. Runs on its own thread: the caller is the converter, which dropping the
+   * last laptop would stop and wait for.
+   */
+  private fun evictSlowReceiver(receiver: Receiver) {
+    Log.w(TAG, "${receiver.name} cannot keep up with the video; disconnecting it")
+    Thread({
+      remove(receiver)
+      closeReceiver(receiver, null)
+      synchronized(lock) { active }?.let { item ->
+        item.transcode?.setReceiverCount(currentTargets(item).size)
       }
-    }
+      emitPlayback()
+    }, "cast-evict").apply { isDaemon = true }.start()
   }
 
   // endregion

@@ -1,5 +1,6 @@
 package expo.modules.vlcplayer.cast
 
+import android.os.SystemClock
 import android.util.Base64
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -7,15 +8,44 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 
 /**
  * Server side of RFC 6455: text and binary messages, ping/pong and close. One thread reads; writes from any thread are
  * serialized.
  */
-internal class CastWebSocket(private val socket: Socket, private val input: BufferedInputStream) {
+internal class CastWebSocket(
+  private val socket: Socket,
+  private val input: BufferedInputStream,
+  private val idleTimeoutMs: Int
+) {
   private val output: OutputStream = socket.getOutputStream()
   private val writeLock = Any()
+
+  /** When set, reading fails once this time (elapsed realtime) passes, however much the other side keeps sending. */
+  @Volatile
+  private var deadlineAtMs = 0L
+
+  /** The largest message accepted; kept small until the laptop has proven it holds the code. */
+  @Volatile
+  private var maxMessageBytes = MAX_MESSAGE_BYTES
+
+  /** Limits a connection that has not been trusted yet: it has [timeoutMs] in total, and messages up to [maxBytes]. */
+  fun limitUntil(timeoutMs: Long, maxBytes: Long) {
+    maxMessageBytes = maxBytes
+    deadlineAtMs = SystemClock.elapsedRealtime() + timeoutMs
+  }
+
+  /** Back to the normal idle timeout and message size. Call from the reading thread. */
+  fun clearLimits() {
+    deadlineAtMs = 0L
+    maxMessageBytes = MAX_MESSAGE_BYTES
+    try {
+      socket.soTimeout = idleTimeoutMs
+    } catch (_: IOException) {
+    }
+  }
 
   @Volatile
   var closed = false
@@ -39,7 +69,7 @@ internal class CastWebSocket(private val socket: Socket, private val input: Buff
         length = 0L
         repeat(8) { length = (length shl 8) or readByte().toLong() }
       }
-      if (length < 0 || message.size() + length > MAX_MESSAGE_BYTES) throw IOException("Message too large")
+      if (length < 0 || message.size() + length > maxMessageBytes) throw IOException("Message too large")
       val mask = ByteArray(4).also { readFully(it) }
       val payload = ByteArray(length.toInt()).also { readFully(it) }
       for (i in payload.indices) payload[i] = (payload[i].toInt() xor mask[i % 4].toInt()).toByte()
@@ -102,6 +132,15 @@ internal class CastWebSocket(private val socket: Socket, private val input: Buff
     }
   }
 
+  /** Cuts the connection without waiting for a write in progress, which holds the write lock. */
+  fun abort() {
+    closed = true
+    try {
+      socket.close()
+    } catch (_: IOException) {
+    }
+  }
+
   fun close() {
     if (closed) return
     closed = true
@@ -118,7 +157,17 @@ internal class CastWebSocket(private val socket: Socket, private val input: Buff
     }
   }
 
+  // Each read waits no longer than what is left of the deadline, so slow dribbling cannot stretch it.
+  private fun applyDeadline() {
+    val deadline = deadlineAtMs
+    if (deadline == 0L) return
+    val left = deadline - SystemClock.elapsedRealtime()
+    if (left <= 0) throw SocketTimeoutException("Connection deadline passed")
+    socket.soTimeout = minOf(left, idleTimeoutMs.toLong()).toInt()
+  }
+
   private fun readByte(): Int {
+    applyDeadline()
     val value = input.read()
     if (value < 0) throw EOFException()
     return value
@@ -127,6 +176,7 @@ internal class CastWebSocket(private val socket: Socket, private val input: Buff
   private fun readFully(buffer: ByteArray) {
     var offset = 0
     while (offset < buffer.size) {
+      applyDeadline()
       val read = input.read(buffer, offset, buffer.size - offset)
       if (read < 0) throw EOFException()
       offset += read

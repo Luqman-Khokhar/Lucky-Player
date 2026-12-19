@@ -91,8 +91,10 @@ internal class TranscodeSession(
   /** False when it failed before producing anything, which is worth retrying with another decoder. */
   private fun attempt(softwareOnly: Boolean): Boolean {
     var pipeline: Pipeline? = null
+    // Filled by the Pipeline as it creates things, so a constructor that fails half-way can still be cleaned up.
+    val opened = ArrayList<Any>()
     return try {
-      pipeline = Pipeline(context, media, startUs, softwareOnly)
+      pipeline = Pipeline(context, media, startUs, softwareOnly, opened)
       pipeline.run()
       // A converter stopped for a seek or a new video has not reached the end of anything.
       if (running) listener.onEnded()
@@ -115,12 +117,27 @@ internal class TranscodeSession(
       listener.onError("The phone couldn't convert this video.")
       true
     } finally {
-      pipeline?.release()
+      if (pipeline != null) pipeline.release() else releaseOpened(opened)
+    }
+  }
+
+  /** Releases what a failed Pipeline constructor had created, newest first. Every call is safe on its own. */
+  private fun releaseOpened(opened: List<Any>) {
+    for (item in opened.asReversed()) {
+      when (item) {
+        is MediaCodec -> {
+          runCatching { item.stop() }
+          runCatching { item.release() }
+        }
+        is GlScaler -> runCatching { item.release() }
+        is Surface -> runCatching { item.release() }
+        is MediaExtractor -> runCatching { item.release() }
+      }
     }
   }
 
   /** Everything that has to be released together; created and used on the worker thread only. */
-  private inner class Pipeline(context: Context, media: CastMedia, startUs: Long, private val softwareOnly: Boolean) {
+  private inner class Pipeline(context: Context, media: CastMedia, startUs: Long, private val softwareOnly: Boolean, opened: MutableList<Any>) {
     /** Once anything has been encoded, a later failure is a real one rather than a codec that cannot open this file. */
     @Volatile
     var producedOutput = false
@@ -151,6 +168,7 @@ internal class TranscodeSession(
     private val frameDurationUs: Long
 
     init {
+      opened += extractor
       openSource(extractor, context, media)
       videoTrack = trackIndex(extractor, "video/")
       audioTrack = trackIndex(extractor, "audio/")
@@ -166,16 +184,20 @@ internal class TranscodeSession(
       val encoderFormat = encoderFormat(targetWidth, targetHeight, frameRate)
       bitrate = BitrateController(encoderFormat.getInteger(MediaFormat.KEY_BIT_RATE), TARGET_AHEAD_MS)
       videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+      opened += videoEncoder
       videoEncoder.configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
       encoderSurface = videoEncoder.createInputSurface()
+      opened += encoderSurface
       videoEncoder.start()
       scaler = GlScaler(encoderSurface, targetWidth, targetHeight)
+      opened += scaler
       Log.i(TAG, "Converting ${width}x$height to ${targetWidth}x$targetHeight at $frameRate fps")
 
       // No speed hints on the decoder: MediaTek's H.264 decoder fails outright with them on some files.
       val videoMime = videoFormat.getString(MediaFormat.KEY_MIME)!!
       val decoderName = if (softwareOnly) softwareDecoderFor(videoMime) else null
       videoDecoder = if (decoderName != null) MediaCodec.createByCodecName(decoderName) else MediaCodec.createDecoderByType(videoMime)
+      opened += videoDecoder
       videoDecoder.configure(videoFormat, scaler.inputSurface, null, 0)
       videoDecoder.start()
       extractor.selectTrack(videoTrack)
@@ -183,10 +205,12 @@ internal class TranscodeSession(
       if (audioTrack >= 0) {
         val audioFormat = extractor.getTrackFormat(audioTrack)
         audioDecoder = MediaCodec.createDecoderByType(audioFormat.getString(MediaFormat.KEY_MIME)!!)
+        opened += audioDecoder
         audioDecoder.configure(audioFormat, null, null, 0)
         audioDecoder.start()
         extractor.selectTrack(audioTrack)
         audioEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        opened += audioEncoder
         audioEncoder.configure(
           aacFormat(
             audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE),

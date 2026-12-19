@@ -38,7 +38,12 @@ class CastService : Service() {
     // A service started with startForegroundService must call startForeground even when it is about to stop.
     val shown = showNotification()
     if (intent?.action == ACTION_STOP) {
-      CastSession.stop(this)
+      // Stopping joins converter threads, which must not hold up the main thread this runs on.
+      val application = applicationContext
+      Thread({
+        CastSession.stop(application)
+        if (CastSession.snapshot()["running"] != true) stopSelf()
+      }, "cast-stop").apply { isDaemon = true }.start()
       return START_NOT_STICKY
     }
     if (!shown || CastSession.snapshot()["running"] != true) {

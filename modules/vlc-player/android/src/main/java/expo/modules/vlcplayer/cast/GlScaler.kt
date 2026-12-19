@@ -48,19 +48,25 @@ internal class GlScaler(encoderSurface: Surface, private val width: Int, private
   val inputSurface: Surface
 
   init {
-    setUpEgl(encoderSurface)
-    program = buildProgram()
-    textureId = createTexture()
-    surfaceTexture = SurfaceTexture(textureId).apply {
-      setDefaultBufferSize(width, height)
-      setOnFrameAvailableListener {
-        synchronized(frameLock) {
-          frameAvailable = true
-          frameLock.notifyAll()
+    try {
+      setUpEgl(encoderSurface)
+      program = buildProgram()
+      textureId = createTexture()
+      surfaceTexture = SurfaceTexture(textureId).apply {
+        setDefaultBufferSize(width, height)
+        setOnFrameAvailableListener {
+          synchronized(frameLock) {
+            frameAvailable = true
+            frameLock.notifyAll()
+          }
         }
       }
+      inputSurface = Surface(surfaceTexture)
+    } catch (e: RuntimeException) {
+      // A half-built scaler is never handed out, so its EGL objects have to go here.
+      releaseEgl()
+      throw e
     }
-    inputSurface = Surface(surfaceTexture)
   }
 
   /**
@@ -93,6 +99,12 @@ internal class GlScaler(encoderSurface: Surface, private val width: Int, private
   }
 
   fun release() {
+    releaseEgl()
+    inputSurface.release()
+    surfaceTexture.release()
+  }
+
+  private fun releaseEgl() {
     if (display != EGL14.EGL_NO_DISPLAY) {
       EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
       if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, eglSurface)
@@ -103,8 +115,6 @@ internal class GlScaler(encoderSurface: Surface, private val width: Int, private
     display = EGL14.EGL_NO_DISPLAY
     context = EGL14.EGL_NO_CONTEXT
     eglSurface = EGL14.EGL_NO_SURFACE
-    inputSurface.release()
-    surfaceTexture.release()
   }
 
   private fun awaitFrame(): Boolean = synchronized(frameLock) {
