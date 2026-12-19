@@ -1,5 +1,6 @@
 import { THEME_CHOICES } from '@/constants/theme';
 import { getSetting, setSetting } from '@/db';
+import { AppState } from 'react-native';
 
 import { store } from './index';
 import {
@@ -14,6 +15,9 @@ import {
 
 const SETTINGS_KEY = 'app.settings';
 const SAVE_DEBOUNCE_MS = 300;
+
+/** Changes made before hydration finished would be overwritten by it, and must not be saved over the stored value. */
+let hydrated = false;
 
 function parseSettings(value: unknown): Partial<SettingsState> {
   if (typeof value !== 'object' || value === null) return {};
@@ -45,12 +49,16 @@ function parseSettings(value: unknown): Partial<SettingsState> {
 }
 
 export async function hydrateSettings(): Promise<void> {
-  const raw = await getSetting(SETTINGS_KEY);
-  if (!raw) return;
   try {
-    store.dispatch(settingsHydrated(parseSettings(JSON.parse(raw))));
-  } catch {
-    // Corrupt value: keep defaults; the next change overwrites it.
+    const raw = await getSetting(SETTINGS_KEY);
+    if (!raw) return;
+    try {
+      store.dispatch(settingsHydrated(parseSettings(JSON.parse(raw))));
+    } catch {
+      // Corrupt value: keep defaults; the next change overwrites it.
+    }
+  } finally {
+    hydrated = true;
   }
 }
 
@@ -58,19 +66,33 @@ export async function hydrateSettings(): Promise<void> {
 export function persistSettingsChanges(): () => void {
   let previous = store.getState().settings;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: SettingsState | null = null;
+  const save = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!pending) return;
+    const value = pending;
+    pending = null;
+    setSetting(SETTINGS_KEY, JSON.stringify(value)).catch((error: unknown) =>
+      console.warn('[settings] save failed', error)
+    );
+  };
   const unsubscribe = store.subscribe(() => {
     const next = store.getState().settings;
     if (next === previous) return;
     previous = next;
+    if (!hydrated) return;
+    pending = next;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      setSetting(SETTINGS_KEY, JSON.stringify(next)).catch((error: unknown) =>
-        console.warn('[settings] save failed', error)
-      );
-    }, SAVE_DEBOUNCE_MS);
+    timer = setTimeout(save, SAVE_DEBOUNCE_MS);
+  });
+  // The process can be killed right after the app goes to the background, before the debounce fires.
+  const appState = AppState.addEventListener('change', (state) => {
+    if (state !== 'active') save();
   });
   return () => {
-    clearTimeout(timer);
+    save();
+    appState.remove();
     unsubscribe();
   };
 }
