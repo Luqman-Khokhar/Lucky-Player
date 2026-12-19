@@ -47,5 +47,6 @@ export function useLibraryQuery<T>(queryKey: string, fetcher: () => Promise<T>) 
     }, [reload])
   );
 
-  return { ...state, reload };
+  // Stale data is on screen while a refetch runs, so screens can tell "first load" from "refreshing".
+  return { ...state, refreshing: state.loading && state.data !== null, reload };
 }

@@ -1,4 +1,5 @@
 import { getSetting, listTracksByUri, setSetting, type LibraryTrack } from '@/db';
+import type { RepeatMode } from '@modules/vlc-player';
 
 const QUEUE_KEY = 'audio.queue';
 
@@ -6,11 +7,21 @@ type SavedQueue = {
   uris: string[];
   index: number;
   positionMs: number;
+  /** Absent in queues saved by older versions. */
+  shuffle?: boolean;
+  repeat?: RepeatMode;
 };
 
+const REPEAT_MODES: readonly RepeatMode[] = ['off', 'all', 'one'];
+
 /** Only the uris are stored; the rest is read back from the audio table, which is the source of truth. */
-export async function saveQueue(uris: readonly string[], index: number, positionMs: number): Promise<void> {
-  const saved: SavedQueue = { uris: [...uris], index, positionMs };
+export async function saveQueue(
+  uris: readonly string[],
+  index: number,
+  positionMs: number,
+  modes?: { shuffle?: boolean; repeat?: RepeatMode }
+): Promise<void> {
+  const saved: SavedQueue = { uris: [...uris], index, positionMs, shuffle: modes?.shuffle, repeat: modes?.repeat };
   await setSetting(QUEUE_KEY, JSON.stringify(saved));
 }
 
@@ -19,7 +30,13 @@ export async function clearSavedQueue(): Promise<void> {
 }
 
 /** The queue from the last session, with tracks that have since gone dropped. Null when there is none. */
-export async function loadSavedQueue(): Promise<{ tracks: LibraryTrack[]; index: number; positionMs: number } | null> {
+export async function loadSavedQueue(): Promise<{
+  tracks: LibraryTrack[];
+  index: number;
+  positionMs: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+} | null> {
   const raw = await getSetting(QUEUE_KEY);
   if (!raw) return null;
 
@@ -42,5 +59,11 @@ export async function loadSavedQueue(): Promise<{ tracks: LibraryTrack[]; index:
     0,
     tracks.findIndex((track) => track.uri === playingUri)
   );
-  return { tracks, index, positionMs: saved.positionMs };
+  return {
+    tracks,
+    index,
+    positionMs: saved.positionMs,
+    shuffle: saved.shuffle === true,
+    repeat: REPEAT_MODES.find((mode) => mode === saved.repeat) ?? 'off',
+  };
 }

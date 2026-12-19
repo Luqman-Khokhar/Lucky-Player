@@ -2,6 +2,7 @@ import type { FolderVideo } from '@modules/vlc-player';
 
 import { getDatabase } from './connection';
 import { hashString } from './hash';
+import { shouldPrune, type SyncOptions } from './shared';
 
 export type FolderSource = {
   id: number;
@@ -55,10 +56,18 @@ export async function markFolderScanFailed(id: number, message: string): Promise
 }
 
 /** Upserts one folder's scan and soft-deletes its videos that disappeared. Returns the number found. */
-export async function syncFolderVideos(sourceId: number, videos: FolderVideo[]): Promise<number> {
+export async function syncFolderVideos(
+  sourceId: number,
+  videos: FolderVideo[],
+  options?: SyncOptions
+): Promise<number> {
   const db = await getDatabase();
   const scanId = Date.now();
   await db.withExclusiveTransactionAsync(async (txn) => {
+    const existing = await txn.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM videos WHERE source = 'saf' AND source_id = ? AND deleted_at IS NULL`,
+      [sourceId]
+    );
     // Duration and dimensions are unknown from a folder listing; keep any values already stored.
     const statement = await txn.prepareAsync(`
       INSERT INTO videos (uri, name, folder, bucket_id, relative_path, size, duration, width, height, mtime,
@@ -89,11 +98,13 @@ export async function syncFolderVideos(sourceId: number, videos: FolderVideo[]):
     } finally {
       await statement.finalizeAsync();
     }
-    await txn.runAsync(
-      `UPDATE videos SET deleted_at = ?
-       WHERE source = 'saf' AND source_id = ? AND scan_id != ? AND deleted_at IS NULL`,
-      [scanId, sourceId, scanId]
-    );
+    if (shouldPrune(`folder ${sourceId}`, videos.length, existing?.count ?? 0, options)) {
+      await txn.runAsync(
+        `UPDATE videos SET deleted_at = ?
+         WHERE source = 'saf' AND source_id = ? AND scan_id != ? AND deleted_at IS NULL`,
+        [scanId, sourceId, scanId]
+      );
+    }
     await txn.runAsync('UPDATE folder_sources SET last_scan_at = ?, last_error = NULL WHERE id = ?', [scanId, sourceId]);
   });
   return videos.length;

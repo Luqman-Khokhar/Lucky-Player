@@ -22,6 +22,7 @@ import { PermissionGate } from './permission-gate';
 import { SortChips, type SortOption } from './sort-chips';
 import { useLibraryActions } from './use-library-actions';
 import { useLibraryQuery } from './use-library-query';
+import { QueryErrorBanner } from '@/features/library/query-error-banner';
 import { useOpenFile } from './use-open-file';
 
 const FOLDER_SORTS: SortOption<FolderSortKey>[] = [
@@ -101,6 +102,7 @@ export function FoldersScreen({ segments }: LibrarySectionProps) {
             setDirection(nextDirection);
           }}
         />
+        {folders.data !== null && folders.error ? <QueryErrorBanner message={folders.error} onRetry={folders.reload} /> : null}
         <FlashList
           data={folders.data}
           keyExtractor={(folder) => folder.bucketId}

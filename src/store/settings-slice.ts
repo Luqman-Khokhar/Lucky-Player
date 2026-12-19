@@ -9,6 +9,8 @@ export const SEEK_STEP_CHOICES = [5, 10, 30] as const;
 export const THEME_MODE_CHOICES = ['system', 'light', 'dark'] as const;
 export type ThemeMode = (typeof THEME_MODE_CHOICES)[number];
 
+export const ASPECT_CHOICES = ['fit', 'fill', 'fitScreen', '16:9', '4:3', 'original'] as const satisfies readonly AspectMode[];
+
 export const SUBTITLE_SIZE_CHOICES = ['small', 'normal', 'large', 'huge'] as const;
 export const SUBTITLE_COLOR_CHOICES = ['white', 'yellow'] as const;
 export type SubtitleSize = (typeof SUBTITLE_SIZE_CHOICES)[number];
@@ -17,6 +19,8 @@ export type SubtitleColor = (typeof SUBTITLE_COLOR_CHOICES)[number];
 export type SettingsState = {
   hwDecoding: HwDecodingMode;
   defaultAspect: AspectMode;
+  /** In landscape, always fill the screen instead of using the default aspect. */
+  fillScreenLandscape: boolean;
   seekStepSec: number;
   resumePlayback: boolean;
   autoPlayNext: boolean;
@@ -37,6 +41,7 @@ export type SettingsState = {
 const initialState: SettingsState = {
   hwDecoding: 'auto',
   defaultAspect: 'fit',
+  fillScreenLandscape: true,
   seekStepSec: 10,
   resumePlayback: true,
   autoPlayNext: true,
@@ -62,6 +67,9 @@ const settingsSlice = createSlice({
     },
     setDefaultAspect(state, action: PayloadAction<AspectMode>) {
       state.defaultAspect = action.payload;
+    },
+    setFillScreenLandscape(state, action: PayloadAction<boolean>) {
+      state.fillScreenLandscape = action.payload;
     },
     setSeekStep(state, action: PayloadAction<number>) {
       state.seekStepSec = action.payload;
@@ -105,6 +113,7 @@ export const {
   settingsHydrated,
   setHwDecoding,
   setDefaultAspect,
+  setFillScreenLandscape,
   setSeekStep,
   setResumePlayback,
   setAutoPlayNext,

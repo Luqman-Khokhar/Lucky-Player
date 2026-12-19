@@ -11,6 +11,7 @@ import { Radius, Spacing } from '@/constants/theme';
 import { createPlaylist, listPlaylists, type Playlist } from '@/db';
 import type { LibrarySectionProps } from '@/features/library/library-section';
 import { useLibraryQuery } from '@/features/library/use-library-query';
+import { QueryErrorBanner } from '@/features/library/query-error-banner';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppDispatch } from '@/store';
 import { libraryChanged } from '@/store/library-slice';
@@ -99,6 +100,7 @@ export function PlaylistsScreen({ segments }: LibrarySectionProps) {
         />
         <Button label="Create" onPress={create} disabled={!name.trim() || busy} />
       </View>
+      {playlists.data !== null && playlists.error ? <QueryErrorBanner message={playlists.error} onRetry={playlists.reload} /> : null}
       {renderBody()}
     </ThemedView>
   );

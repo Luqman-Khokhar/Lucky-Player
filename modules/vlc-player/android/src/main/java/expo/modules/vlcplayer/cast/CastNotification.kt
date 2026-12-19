@@ -38,6 +38,23 @@ internal object CastNotification {
       context.getString(R.string.cast_stop),
       stopIntent(context)
     ).build()
+    val publicVersion = builder(context)
+      .setSmallIcon(R.drawable.ic_stat_cast)
+      .setColor(context.getColor(R.color.sound_notification_accent))
+      .setContentTitle(context.getString(R.string.cast_notification_channel))
+      .addAction(
+        Notification.Action.Builder(
+          Icon.createWithResource(context, R.drawable.ic_stat_cast),
+          context.getString(R.string.cast_stop),
+          stopIntent(context)
+        ).build()
+      )
+      .setCategory(Notification.CATEGORY_SERVICE)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setShowWhen(false)
+      .build()
     return builder(context)
       .setSmallIcon(R.drawable.ic_stat_cast)
       .setColor(context.getColor(R.color.sound_notification_accent))
@@ -47,7 +64,8 @@ internal object CastNotification {
       .setContentIntent(openCastPage(context))
       .addAction(stop)
       .setCategory(Notification.CATEGORY_SERVICE)
-      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setVisibility(Notification.VISIBILITY_PRIVATE)
+      .setPublicVersion(publicVersion)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setShowWhen(false)

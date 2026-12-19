@@ -1,6 +1,7 @@
 package expo.modules.vlcplayer.cast
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -12,6 +13,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * HTTP/1.1 server for the laptop receiver page: serves the page from assets/cast, streams the cast video from
@@ -24,7 +26,50 @@ internal class CastHttpServer(
   private val mediaFor: (String) -> CastMedia?,
   private val onWebSocket: (CastWebSocket, Request) -> Unit
 ) {
-  class Request(val method: String, val path: String, val headers: Map<String, String>, val remoteAddress: String)
+  class Request(
+    val method: String,
+    val path: String,
+    val headers: Map<String, String>,
+    val remoteAddress: String,
+    /** Called once the connection has proven itself (a paired laptop, a valid media token); frees its unproven slot. */
+    val promote: () -> Unit = {}
+  )
+
+  // Connections per address: [0] all of them, [1] those that have not proven themselves yet. Guarded by itself.
+  private val perAddress = HashMap<String, IntArray>()
+
+  /** One accepted connection's place in the per-address limits; released exactly once. */
+  private inner class Admission(private val address: String) {
+    private val unproven = AtomicBoolean(true)
+    private val released = AtomicBoolean(false)
+
+    fun promote() {
+      if (!unproven.compareAndSet(true, false)) return
+      synchronized(perAddress) { perAddress[address]?.let { it[UNPROVEN]-- } }
+    }
+
+    fun release() {
+      if (!released.compareAndSet(false, true)) return
+      promote()
+      synchronized(perAddress) {
+        val counts = perAddress[address] ?: return
+        counts[TOTAL]--
+        if (counts[TOTAL] <= 0) perAddress.remove(address)
+      }
+    }
+  }
+
+  // Unproven connections stop short of the cap, which keeps slots free for laptops that are already paired.
+  private fun admit(client: Socket): Admission? {
+    val address = client.inetAddress?.hostAddress.orEmpty()
+    synchronized(perAddress) {
+      val counts = perAddress.getOrPut(address) { IntArray(2) }
+      if (counts[TOTAL] >= MAX_PER_ADDRESS || counts[UNPROVEN] >= MAX_PER_ADDRESS - RESERVED_FOR_PAIRED) return null
+      counts[TOTAL]++
+      counts[UNPROVEN]++
+    }
+    return Admission(address)
+  }
 
   @Volatile
   private var serverSocket: ServerSocket? = null
@@ -77,20 +122,27 @@ internal class CastHttpServer(
       } catch (_: IOException) {
         break
       }
+      val admission = admit(client)
+      if (admission == null) {
+        closeQuietly(client)
+        continue
+      }
       try {
-        connections.execute { handle(client) }
+        connections.execute { handle(client, admission) }
       } catch (_: RejectedExecutionException) {
+        admission.release()
         closeQuietly(client)
       }
     }
   }
 
-  private fun handle(client: Socket) {
+  private fun handle(client: Socket, admission: Admission) {
     try {
       client.soTimeout = REQUEST_TIMEOUT_MS
       client.tcpNoDelay = true
       val input = BufferedInputStream(client.getInputStream())
-      val request = readRequest(client, input) ?: return
+      val request = readRequest(client, input, admission) ?: return
+      client.soTimeout = REQUEST_TIMEOUT_MS
       when {
         !hostAllowed(request) -> respondText(client, 403, "Open this page by the address shown in Lucky Player.")
         request.method != "GET" && request.method != "HEAD" -> respondText(client, 405, "Method not allowed")
@@ -102,14 +154,20 @@ internal class CastHttpServer(
       Log.d(TAG, "Connection ended: ${e.message}")
     } finally {
       closeQuietly(client)
+      admission.release()
     }
   }
 
-  private fun readRequest(client: Socket, input: BufferedInputStream): Request? {
+  private fun readRequest(client: Socket, input: BufferedInputStream, admission: Admission): Request? {
     val lines = mutableListOf<String>()
     val line = StringBuilder()
     var total = 0
+    // The whole header has this long, however slowly it arrives.
+    val deadline = SystemClock.elapsedRealtime() + HEADER_DEADLINE_MS
     while (true) {
+      val left = deadline - SystemClock.elapsedRealtime()
+      if (left <= 0) return null
+      client.soTimeout = minOf(left, REQUEST_TIMEOUT_MS.toLong()).toInt()
       val value = input.read()
       if (value < 0 || ++total > MAX_HEADER_BYTES) return null
       if (value == '\n'.code) {
@@ -127,7 +185,7 @@ internal class CastHttpServer(
       val colon = header.indexOf(':')
       if (colon <= 0) null else header.substring(0, colon).trim().lowercase() to header.substring(colon + 1).trim()
     }.toMap()
-    return Request(parts[0], parts[1].substringBefore('?'), headers, client.inetAddress?.hostAddress.orEmpty())
+    return Request(parts[0], parts[1].substringBefore('?'), headers, client.inetAddress?.hostAddress.orEmpty(), admission::promote)
   }
 
   // Only an IP address (or localhost over adb) may name this server. A domain name here means DNS rebinding: a website
@@ -160,7 +218,7 @@ internal class CastHttpServer(
       flush()
     }
     client.soTimeout = WEBSOCKET_IDLE_TIMEOUT_MS
-    onWebSocket(CastWebSocket(client, input), request)
+    onWebSocket(CastWebSocket(client, input, WEBSOCKET_IDLE_TIMEOUT_MS), request)
   }
 
   private fun serveAsset(client: Socket, request: Request) {
@@ -182,6 +240,8 @@ internal class CastHttpServer(
   // Browsers fetch video in byte ranges: one to read the header, more when the user seeks.
   private fun serveMedia(client: Socket, request: Request) {
     val media = mediaFor(request.path.removePrefix(MEDIA_PREFIX)) ?: return respondText(client, 404, "Not found")
+    // A valid token proves this is the laptop being cast to, not something probing the port.
+    request.promote()
     val size = media.size
     val range = parseRange(request.headers["range"], size)
     if (range != null && range.isEmpty()) {
@@ -296,6 +356,11 @@ internal class CastHttpServer(
     private const val MAX_CONNECTIONS = 16
     private const val MAX_HEADER_BYTES = 8 * 1024
     private const val REQUEST_TIMEOUT_MS = 10_000
+    private const val HEADER_DEADLINE_MS = 5_000L
+    private const val MAX_PER_ADDRESS = 8
+    private const val RESERVED_FOR_PAIRED = 4
+    private const val TOTAL = 0
+    private const val UNPROVEN = 1
     // The page sends a heartbeat every 5 s; three missed beats mean the laptop is gone.
     private const val WEBSOCKET_IDLE_TIMEOUT_MS = 20_000
     private const val WEBSOCKET_PATH = "/ws"

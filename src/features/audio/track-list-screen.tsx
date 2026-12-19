@@ -14,6 +14,7 @@ import { PermissionGate } from '@/features/library/permission-gate';
 import { SortChips, type SortOption } from '@/features/library/sort-chips';
 import { useLibraryActions } from '@/features/library/use-library-actions';
 import { useLibraryQuery } from '@/features/library/use-library-query';
+import { QueryErrorBanner } from '@/features/library/query-error-banner';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useAppSelector } from '@/store';
 import { formatCount } from '@/utils/format';
@@ -186,6 +187,7 @@ export function TrackListScreen({
             />
           </>
         )}
+        {tracks.data !== null && tracks.error ? <QueryErrorBanner message={tracks.error} onRetry={tracks.reload} /> : null}
         {renderList()}
       </PermissionGate>
 

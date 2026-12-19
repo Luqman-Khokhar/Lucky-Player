@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
+import { ToastAndroid } from 'react-native';
 
 import { savePlaybackState } from '@/db';
 import { useAppDispatch } from '@/store';
 import { audioStateChanged } from '@/store/audio-slice';
 import { libraryChanged } from '@/store/library-slice';
-import VlcPlayer from '@modules/vlc-player';
+import VlcPlayer, { type RepeatMode } from '@modules/vlc-player';
 
 import { queueWrite } from './audio-writes';
 import { clearSavedQueue, loadSavedQueue, saveQueue } from './queue-storage';
@@ -27,6 +28,7 @@ export function AudioPlaybackSync() {
   const lastUri = useRef<string | null>(null);
   const lastQueueVersion = useRef(-1);
   const restored = useRef(false);
+  const lastErrorId = useRef(0);
 
   useEffect(() => {
     // A JS reload against an older build leaves the new calls missing; warn once instead of throwing every tick.
@@ -38,7 +40,15 @@ export function AudioPlaybackSync() {
     const subscription = VlcPlayer.addListener('onAudioStateChanged', ({ state }) => {
       dispatch(audioStateChanged(state));
 
-      if (state.errorMessage) console.warn('[audio]', state.errorCode, state.errorMessage);
+      if (state.errorMessage) {
+        console.warn('[audio]', state.errorCode, state.errorMessage);
+        // One toast per failure: the same error can ride on several state updates.
+        const errorId = state.errorId ?? 0;
+        if (errorId !== lastErrorId.current) {
+          lastErrorId.current = errorId;
+          ToastAndroid.show(state.errorMessage, ToastAndroid.SHORT);
+        }
+      }
 
       const trackChanged = state.uri !== lastUri.current;
       const now = Date.now();
@@ -84,6 +94,10 @@ export function AudioPlaybackSync() {
         return loadSavedQueue().then((saved) => {
           if (!saved) return;
           const queue = JSON.stringify(saved.tracks.map(toQueueItem));
+          // Shuffle and repeat are saved alongside the queue by newer builds; older saves simply lack them.
+          const { shuffle, repeat } = saved as typeof saved & { shuffle?: boolean; repeat?: RepeatMode };
+          if (repeat && repeat !== 'off') VlcPlayer.audioSetRepeat(repeat).catch(warn('could not restore repeat'));
+          if (shuffle) VlcPlayer.audioSetShuffle(true).catch(warn('could not restore shuffle'));
           return VlcPlayer.audioSetQueue(queue, saved.index, saved.positionMs, false);
         });
       })

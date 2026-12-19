@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
@@ -52,12 +52,18 @@ export function PlayerSession(props: PlayerSessionProps) {
   const { castFromPlayer } = useCastVideo();
   const backgroundAudio = useAppSelector((state) => state.settings.backgroundAudio);
   const dispatch = useAppDispatch();
+  // Read after the cast request returns, when the paused state may have changed since the tap.
+  const pausedRef = useRef(state.paused);
+  useEffect(() => {
+    pausedRef.current = state.paused;
+  }, [state.paused]);
 
   // The sound carries on in the music service while the app is away, and the video picks it up on return.
   useBackgroundAudio({
     uri,
     title,
     paused: state.paused,
+    pictureInPictureActive: player.pictureInPicture.active,
     getProgress: player.getProgress,
     onReturn: player.resumeAt,
   });
@@ -68,12 +74,15 @@ export function PlayerSession(props: PlayerSessionProps) {
     return () => clearTimeout(id);
   }, [castNotice]);
 
-  // Local playback pauses first; the laptop continues from the same position.
+  // Local playback pauses only once the laptop has the video; if casting fails it keeps playing untouched.
   const castToLaptop = async () => {
-    if (!state.paused) player.togglePlay();
     const { position, duration } = player.getProgress();
     const error = await castFromPlayer({ uri, title, startMs: position, durationMs: duration });
-    if (error) setCastNotice(error);
+    if (error) {
+      setCastNotice(error);
+      return;
+    }
+    if (!pausedRef.current) player.togglePlay();
   };
 
   const ended = state.playbackState === 'ended';
@@ -150,8 +159,7 @@ export function PlayerSession(props: PlayerSessionProps) {
         title={title}
         subtitle={subtitle}
         paused={state.paused}
-        position={state.progress.position}
-        duration={state.progress.duration}
+        progress={player.progress}
         skipMs={player.skipMs}
         hasPrevious={onPrevious !== undefined}
         hasNext={onNext !== undefined}

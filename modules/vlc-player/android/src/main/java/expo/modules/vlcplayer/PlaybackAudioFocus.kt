@@ -12,7 +12,11 @@ import android.os.Looper
  * Audio focus for video playback. Calls, alarms and assistants report a transient loss; another app starting media
  * reports a permanent loss; navigation prompts are ducked by the system itself (Android 8+). Main thread only.
  */
-internal class PlaybackAudioFocus(context: Context, private val onChange: (Change) -> Unit) {
+internal class PlaybackAudioFocus(
+  context: Context,
+  private val contentType: Int = AudioAttributes.CONTENT_TYPE_MOVIE,
+  private val onChange: (Change) -> Unit
+) {
   enum class Change { LOSS, LOSS_TRANSIENT, GAIN }
 
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -35,7 +39,7 @@ internal class PlaybackAudioFocus(context: Context, private val onChange: (Chang
         .setAudioAttributes(
           AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+            .setContentType(contentType)
             .build()
         )
         .setWillPauseWhenDucked(false)
