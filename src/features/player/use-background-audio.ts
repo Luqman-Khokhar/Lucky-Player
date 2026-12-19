@@ -8,6 +8,14 @@ function warn(scope: string) {
   return (error: unknown) => console.warn(`[player] ${scope}`, error);
 }
 
+// The video whose sound the music service is holding right now, so the progress saver can read its position.
+let handedOffUri: string | null = null;
+
+/** True while the music service, not the video player, is playing this video's sound. */
+export function isHandedOff(uri: string): boolean {
+  return handedOffUri === uri;
+}
+
 type BackgroundAudioOptions = {
   uri: string;
   title: string;
@@ -53,8 +61,10 @@ export function useBackgroundAudio({ uri, title, getProgress, onReturn, paused }
           artwork: false,
         };
         handedOff.current = true;
+        handedOffUri = source;
         VlcPlayer.audioSetQueue(JSON.stringify([item]), 0, position, true).catch((error: unknown) => {
           handedOff.current = false;
+          handedOffUri = null;
           warn('could not hand the sound over')(error);
         });
         return;
@@ -62,6 +72,7 @@ export function useBackgroundAudio({ uri, title, getProgress, onReturn, paused }
 
       if (next === 'active' && handedOff.current) {
         handedOff.current = false;
+        handedOffUri = null;
         VlcPlayer.getAudioState()
           .then((state) => {
             // Only take it back if the service is still on this video; the user may have started music instead.
