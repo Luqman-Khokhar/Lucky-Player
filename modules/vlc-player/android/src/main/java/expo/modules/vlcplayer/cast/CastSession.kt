@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Casting state shared by the app, the service and the server: the running server, the laptops connected to it, and
@@ -97,6 +98,9 @@ object CastSession {
     var streamMime: String? = null
   ) {
     val mirroring: Boolean get() = media == null
+
+    /** Bumped whenever a converter is started or dropped; a converter's callbacks are ignored once it is stale. */
+    val generation = AtomicInteger(0)
   }
 
   @Volatile
@@ -114,6 +118,12 @@ object CastSession {
   private val sender: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "cast-send").apply { isDaemon = true }
   }
+
+  // Seeks and conversion restarts stop and start converters, which blocks; one thread runs them in order.
+  private val control: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "cast-control").apply { isDaemon = true }
+  }
+  private val seekRequests = AtomicInteger(0)
 
   // Guarded by lock.
   private var appContext: Context? = null
@@ -370,10 +380,12 @@ object CastSession {
 
   private fun startTranscode(context: Context, item: Active) {
     val media = item.media ?: return
-    val session = TranscodeSession(context, media, item.positionMs * 1000L, object : TranscodeSession.Listener {
+    val generation = item.generation.incrementAndGet()
+    val startMs = synchronized(lock) { item.positionMs }
+    val session = TranscodeSession(context, media, startMs * 1000L, object : TranscodeSession.Listener {
       override fun onInitSegment(mimeType: String, data: ByteArray) {
         val targets = synchronized(lock) {
-          if (active !== item) return
+          if (active !== item || item.generation.get() != generation) return
           item.initSegment = data
           item.streamMime = mimeType
           currentTargetsLocked(item)
@@ -386,6 +398,7 @@ object CastSession {
       }
 
       override fun onFragment(data: ByteArray) {
+        if (item.generation.get() != generation) return
         val targets = currentTargets(item)
         // Every laptop gets its own copy over the same Wi-Fi, so they share the quality between them.
         item.transcode?.setReceiverCount(targets.size)
@@ -393,12 +406,13 @@ object CastSession {
       }
 
       override fun onEnded() {
+        if (item.generation.get() != generation) return
         broadcast(item, message("stream_end"))
       }
 
       override fun onError(errorMessage: String) {
         val changed = synchronized(lock) {
-          if (active !== item) return@synchronized false
+          if (active !== item || item.generation.get() != generation) return@synchronized false
           item.error = errorMessage
           item.reports.values.forEach { it.status = "error" }
           true
@@ -406,10 +420,13 @@ object CastSession {
         if (changed) emitPlayback()
       }
     })
-    synchronized(lock) {
-      item.streamStartMs = item.positionMs
-      item.transcode = session
+    val replaced = synchronized(lock) {
+      // Another video, a stop or a newer seek got here first: this converter would only run for nobody.
+      if (active !== item || item.generation.get() != generation) return
+      item.streamStartMs = startMs
+      item.transcode.also { item.transcode = session }
     }
+    replaced?.stop()
     session.start()
   }
 
@@ -458,12 +475,11 @@ object CastSession {
       }
       "seek" -> {
         val target = positionMs.coerceAtLeast(0L)
-        when {
-          current.convert -> context?.let { restartTranscode(it, current, target) }
-          !everyoneCanSeek(current) -> context?.let { convertForSeek(it, current, target) }
-          else -> {
-            synchronized(lock) { current.positionMs = target }
-            broadcast(current, message("seek", "ms" to target))
+        // Seeks run one at a time, and only the newest still queued is carried out.
+        val request = seekRequests.incrementAndGet()
+        runCatching {
+          control.execute {
+            if (seekRequests.get() == request) seekTo(context, current, target)
           }
         }
       }
@@ -476,6 +492,18 @@ object CastSession {
     }
   }
 
+  private fun seekTo(context: Context?, item: Active, target: Long) {
+    if (synchronized(lock) { active !== item }) return
+    when {
+      synchronized(lock) { item.convert } -> context?.let { restartTranscode(it, item, target) }
+      !everyoneCanSeek(item) -> context?.let { convertForSeek(it, item, target) }
+      else -> {
+        synchronized(lock) { item.positionMs = target }
+        broadcast(item, message("seek", "ms" to target))
+      }
+    }
+  }
+
   private fun everyoneCanSeek(item: Active): Boolean = synchronized(lock) {
     item.reports.filterKeys { item.targets.contains(it) }.values.all { it.seekable }
   }
@@ -484,9 +512,12 @@ object CastSession {
   private fun restartTranscode(context: Context, item: Active, positionMs: Long) {
     Log.i(TAG, "Seek to $positionMs ms: converting again")
     val previous = synchronized(lock) {
+      if (active !== item) return
       item.positionMs = positionMs
       item.initSegment = null
       item.reports.values.forEach { it.status = "loading" }
+      // The old converter's callbacks are dropped from here on, even while it is still winding down.
+      item.generation.incrementAndGet()
       item.transcode.also { item.transcode = null }
     }
     previous?.stop()
@@ -507,6 +538,7 @@ object CastSession {
     }
     Log.i(TAG, "A laptop cannot seek in ${media.mimeType}; converting from $positionMs ms")
     synchronized(lock) {
+      if (active !== item) return
       item.convert = true
       if (durationMs > 0) item.durationMs = durationMs
       item.positionMs = positionMs
@@ -527,23 +559,29 @@ object CastSession {
     if (context == null) return false
     val media = item.media ?: return false
     item.videoMime?.let { receiver.blockedCodecs.add(it) }
-    val durationMs = try {
-      checkConvertible(context, media)
-    } catch (e: CastException) {
-      synchronized(lock) { item.error = e.message }
-      emitPlayback()
-      return true
+    // Runs in line with seeks, so the two never start converters over each other.
+    val queued = runCatching {
+      control.execute {
+        val durationMs = try {
+          checkConvertible(context, media)
+        } catch (e: CastException) {
+          synchronized(lock) { item.error = e.message }
+          emitPlayback()
+          return@execute
+        }
+        Log.i(TAG, "${receiver.name} could not decode ${item.videoMime}; converting instead")
+        synchronized(lock) {
+          if (active !== item || item.convert) return@execute
+          item.convert = true
+          if (durationMs > 0) item.durationMs = durationMs
+          item.error = null
+        }
+        broadcast(item, message("stop"))
+        startTranscode(context, item)
+        emitPlayback()
+      }
     }
-    Log.i(TAG, "${receiver.name} could not decode ${item.videoMime}; converting instead")
-    synchronized(lock) {
-      item.convert = true
-      if (durationMs > 0) item.durationMs = durationMs
-      item.error = null
-    }
-    broadcast(item, message("stop"))
-    startTranscode(context, item)
-    emitPlayback()
-    return true
+    return queued.isSuccess
   }
 
   // endregion
@@ -691,6 +729,7 @@ object CastSession {
   private fun stopSources(item: Active?) {
     val (transcode, screen) = synchronized(lock) {
       val sources = item?.transcode to item?.screen
+      item?.generation?.incrementAndGet()
       item?.transcode = null
       item?.screen = null
       sources
