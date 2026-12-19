@@ -22,6 +22,8 @@ export type LibraryState = {
   canAskAgain: boolean;
   scanStatus: 'idle' | 'scanning' | 'error';
   scanError: string | null;
+  /** The last scan finished but part of it failed (audio, videos or some folders). */
+  scanWarning: string | null;
   lastScanAt: number | null;
   videoCount: number;
   trackCount: number;
@@ -37,6 +39,7 @@ const initialState: LibraryState = {
   canAskAgain: true,
   scanStatus: 'idle',
   scanError: null,
+  scanWarning: null,
   lastScanAt: null,
   videoCount: 0,
   trackCount: 0,
@@ -66,27 +69,48 @@ export const resolveLibraryPermission = createAsyncThunk(
 /** MediaStore videos and music (when allowed) plus every added folder, then keeps the thumbnail cache under its cap. */
 export const scanLibrary = createAsyncThunk(
   'library/scan',
-  async (_options: void | { force?: boolean }, { getState }) => {
+  async (options: void | { force?: boolean; forcePrune?: boolean }, { getState }) => {
     const { library } = getState() as { library: LibraryState };
+    const syncOptions = {
+      // Limited access lists only the selected files, so absent ones are not deleted ones.
+      prune: library.permission === 'granted',
+      force: typeof options === 'object' && options.forcePrune === true,
+    };
+    const warnings: string[] = [];
     if (library.permission !== 'denied') {
-      await syncScannedVideos(await VlcPlayer.scanVideos());
       try {
-        await syncScannedAudio(await VlcPlayer.scanAudio());
+        await syncScannedVideos(await VlcPlayer.scanVideos(), syncOptions);
+      } catch (error) {
+        // Audio and folders must still scan when the video scan fails.
+        console.warn('[library] video scan failed', error);
+        warnings.push(`Videos could not be scanned (${messageOf(error, 'unknown error')})`);
+      }
+      try {
+        await syncScannedAudio(await VlcPlayer.scanAudio(), syncOptions);
       } catch (error) {
         // Audio access can be refused on its own; the video library must still scan.
         console.warn('[library] audio scan failed', error);
+        warnings.push(`Music could not be scanned (${messageOf(error, 'unknown error')})`);
       }
     }
+    let failedFolders = 0;
     for (const source of await listFolderSources()) {
       try {
-        await syncFolderVideos(source.id, await VlcPlayer.scanFolder(source.treeUri));
+        await syncFolderVideos(source.id, await VlcPlayer.scanFolder(source.treeUri), { force: syncOptions.force });
       } catch (error) {
         // One unreadable folder must not fail the whole scan; Settings shows the error.
+        failedFolders++;
         await markFolderScanFailed(source.id, messageOf(error, 'Scan failed'));
       }
     }
+    if (failedFolders > 0) warnings.push(`${failedFolders} extra folder${failedFolders === 1 ? '' : 's'} could not be scanned`);
     await VlcPlayer.trimThumbnailCache(THUMBNAIL_CACHE_MAX_BYTES).catch(() => 0);
-    return { videoCount: await countVideos(), trackCount: await countTracks(), scannedAt: Date.now() };
+    return {
+      videoCount: await countVideos(),
+      trackCount: await countTracks(),
+      scannedAt: Date.now(),
+      warning: warnings.length ? warnings.join('. ') : null,
+    };
   },
   {
     condition: (options, { getState }) => {
@@ -103,8 +127,15 @@ export const pickAndAddFolder = createAsyncThunk('library/addFolder', async () =
   const picked = await VlcPlayer.pickFolder();
   if (!picked) return null;
   const id = await addFolderSource(picked.uri, picked.name);
-  const count = await syncFolderVideos(id, await VlcPlayer.scanFolder(picked.uri));
-  return { name: picked.name, count };
+  try {
+    const count = await syncFolderVideos(id, await VlcPlayer.scanFolder(picked.uri));
+    return { name: picked.name, count };
+  } catch (error) {
+    // The folder stays added with its error visible in Settings; the caller also gets the failure.
+    const message = messageOf(error, 'Scan failed');
+    await markFolderScanFailed(id, message);
+    throw new Error(`Added “${picked.name}”, but it could not be scanned: ${message}`);
+  }
 });
 
 export const removeFolder = createAsyncThunk('library/removeFolder', async (source: FolderSource) => {
@@ -132,10 +163,12 @@ const librarySlice = createSlice({
       .addCase(scanLibrary.pending, (state) => {
         state.scanStatus = 'scanning';
         state.scanError = null;
+        state.scanWarning = null;
       })
       .addCase(scanLibrary.fulfilled, (state, action) => {
         state.scanStatus = 'idle';
         state.lastScanAt = action.payload.scannedAt;
+        state.scanWarning = action.payload.warning;
         state.videoCount = action.payload.videoCount;
         state.trackCount = action.payload.trackCount;
         state.version += 1;
@@ -146,6 +179,10 @@ const librarySlice = createSlice({
       })
       .addCase(pickAndAddFolder.fulfilled, (state, action) => {
         if (action.payload) state.version += 1;
+      })
+      .addCase(pickAndAddFolder.rejected, (state) => {
+        // The folder row may have been saved before the scan failed.
+        state.version += 1;
       })
       .addCase(removeFolder.fulfilled, (state) => {
         state.version += 1;

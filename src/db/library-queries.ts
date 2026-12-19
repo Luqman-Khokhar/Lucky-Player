@@ -2,6 +2,7 @@ import type { ScannedVideo } from '@modules/vlc-player';
 
 import { getDatabase } from './connection';
 import { hashString } from './hash';
+import { RESUME_END_GUARD_MS, RESUME_MIN_MS, shouldPrune, type SyncOptions } from './shared';
 
 export type SortDirection = 'asc' | 'desc';
 export type VideoSortKey = 'name' | 'date' | 'size' | 'duration';
@@ -82,11 +83,17 @@ function escapeLike(term: string): string {
 }
 
 /** Upserts a full MediaStore scan and soft-deletes videos that disappeared since the previous scan. */
-export async function syncScannedVideos(videos: ScannedVideo[]): Promise<{ total: number; removed: number }> {
+export async function syncScannedVideos(
+  videos: ScannedVideo[],
+  options?: SyncOptions
+): Promise<{ total: number; removed: number }> {
   const db = await getDatabase();
   const scanId = Date.now();
   let removed = 0;
   await db.withExclusiveTransactionAsync(async (txn) => {
+    const existing = await txn.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM videos WHERE source = 'mediastore' AND deleted_at IS NULL`
+    );
     const statement = await txn.prepareAsync(`
       INSERT INTO videos (uri, media_id, name, folder, bucket_id, relative_path, size, duration, width, height, mtime,
                           added_at, mime_type, source, scan_id, deleted_at)
@@ -119,6 +126,7 @@ export async function syncScannedVideos(videos: ScannedVideo[]): Promise<{ total
     } finally {
       await statement.finalizeAsync();
     }
+    if (!shouldPrune('videos', videos.length, existing?.count ?? 0, options)) return;
     const result = await txn.runAsync(
       `UPDATE videos SET deleted_at = ? WHERE source = 'mediastore' AND scan_id != ? AND deleted_at IS NULL`,
       [scanId, scanId]
@@ -155,8 +163,9 @@ export async function listVideos(query: VideoQuery): Promise<LibraryVideo[]> {
 export async function listRecent(limit: number): Promise<LibraryVideo[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<VideoRow>(
-    `${VIDEO_SELECT} WHERE ${VISIBLE} AND p.position > 0 ORDER BY p.updated_at DESC LIMIT ?`,
-    [limit]
+    `${VIDEO_SELECT} WHERE ${VISIBLE} AND p.position >= ?
+       AND (p.duration <= 0 OR p.position < p.duration - ?) ORDER BY p.updated_at DESC LIMIT ?`,
+    [RESUME_MIN_MS, RESUME_END_GUARD_MS, limit]
   );
   return rows.map(toVideo);
 }

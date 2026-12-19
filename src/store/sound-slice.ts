@@ -6,6 +6,13 @@ import type { EqualizerInfo, SoundEffectsStatus } from '@modules/vlc-player';
 /** Boost above this needs a one-time hearing warning to be accepted. */
 export const BOOST_WARNING_PERCENT = 50;
 export const MAX_BOOST_PERCENT = 100;
+/** Equalizer band gains are kept inside this range and band count, whatever the saved or notification data says. */
+export const MAX_GAIN_DB = 12;
+export const MAX_EQ_BANDS = 20;
+
+export function sanitizeGainsDb(gains: readonly number[]): number[] {
+  return gains.slice(0, MAX_EQ_BANDS).map((gain) => Math.min(MAX_GAIN_DB, Math.max(-MAX_GAIN_DB, gain)));
+}
 
 export type SoundSettings = {
   boostEnabled: boolean;
@@ -42,6 +49,9 @@ const soundSlice = createSlice({
   reducers: {
     soundHydrated(state, action: PayloadAction<Partial<SoundSettings>>) {
       Object.assign(state, action.payload);
+      // Same invariants as setBoostPercent / setCustomGains, whatever came in.
+      if (!state.boostWarningAccepted) state.boostPercent = Math.min(state.boostPercent, BOOST_WARNING_PERCENT);
+      state.customGainsDb = sanitizeGainsDb(state.customGainsDb);
       state.hydrated = true;
     },
     setBoostEnabled(state, action: PayloadAction<boolean>) {

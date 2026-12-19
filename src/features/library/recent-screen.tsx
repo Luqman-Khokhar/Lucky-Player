@@ -16,6 +16,7 @@ import { useMiniPlayerInset } from '@/features/audio/use-mini-player-inset';
 import { PermissionGate } from './permission-gate';
 import { useLibraryActions } from './use-library-actions';
 import { useLibraryQuery } from './use-library-query';
+import { QueryErrorBanner } from '@/features/library/query-error-banner';
 import { usePlayVideo } from './use-play-video';
 import { VideoRow } from './video-row';
 
@@ -77,7 +78,10 @@ export function RecentScreen({ segments, onBrowseFolders }: RecentScreenProps) {
         subtitle={recent.data?.length ? formatCount(recent.data.length, 'video') : undefined}
       />
       {segments}
-      <PermissionGate>{renderBody()}</PermissionGate>
+      <PermissionGate>
+        {recent.data !== null && recent.error ? <QueryErrorBanner message={recent.error} onRetry={recent.reload} /> : null}
+        {renderBody()}
+      </PermissionGate>
     </ThemedView>
   );
 }

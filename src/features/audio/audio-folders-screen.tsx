@@ -13,6 +13,7 @@ import { PermissionGate } from '@/features/library/permission-gate';
 import { SortChips, type SortOption } from '@/features/library/sort-chips';
 import { useLibraryActions } from '@/features/library/use-library-actions';
 import { useLibraryQuery } from '@/features/library/use-library-query';
+import { QueryErrorBanner } from '@/features/library/query-error-banner';
 import { useAppSelector } from '@/store';
 import { formatCount } from '@/utils/format';
 
@@ -77,6 +78,7 @@ export function AudioFoldersScreen({ segments }: LibrarySectionProps) {
             setDirection(nextDirection);
           }}
         />
+        {folders.data !== null && folders.error ? <QueryErrorBanner message={folders.error} onRetry={folders.reload} /> : null}
         <FlashList
           data={folders.data}
           keyExtractor={(folder) => folder.bucketId}

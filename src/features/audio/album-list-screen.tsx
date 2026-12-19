@@ -13,6 +13,7 @@ import { PermissionGate } from '@/features/library/permission-gate';
 import { SortChips, type SortOption } from '@/features/library/sort-chips';
 import { useLibraryActions } from '@/features/library/use-library-actions';
 import { useLibraryQuery } from '@/features/library/use-library-query';
+import { QueryErrorBanner } from '@/features/library/query-error-banner';
 import { useAppSelector } from '@/store';
 import { formatCount } from '@/utils/format';
 
@@ -80,6 +81,7 @@ export function AlbumListScreen({ segments }: LibrarySectionProps) {
             setDirection(nextDirection);
           }}
         />
+        {albums.data !== null && albums.error ? <QueryErrorBanner message={albums.error} onRetry={albums.reload} /> : null}
         <FlashList
           data={albums.data}
           keyExtractor={(album) => String(album.albumId)}

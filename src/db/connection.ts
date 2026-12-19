@@ -138,6 +138,12 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS idx_audio_artist ON audio(artist) WHERE deleted_at IS NULL;
   CREATE INDEX IF NOT EXISTS idx_audio_mtime ON audio(mtime) WHERE deleted_at IS NULL;
   `,
+  // v6: playlist_items lookups by uri; purge items of playlists that were only soft-deleted (the foreign key
+  // cascade never fires for a soft delete, so they were orphaned).
+  `
+  CREATE INDEX IF NOT EXISTS idx_playlist_items_uri ON playlist_items(uri);
+  DELETE FROM playlist_items WHERE playlist_id IN (SELECT id FROM playlists WHERE deleted_at IS NOT NULL);
+  `,
 ];
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;

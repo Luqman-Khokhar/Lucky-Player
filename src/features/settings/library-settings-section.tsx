@@ -26,14 +26,17 @@ const PERMISSION_LABELS: Record<LibraryPermission, string> = {
 export function LibrarySettingsSection() {
   const theme = useTheme();
   const dispatch = useAppDispatch();
-  const { permission, canAskAgain, scanStatus, scanError, lastScanAt, videoCount } = useAppSelector(
+  const { permission, canAskAgain, scanStatus, scanError, scanWarning, lastScanAt, videoCount } = useAppSelector(
     (state) => state.library
   );
   const { rescan, requestAccess, openAppSettings } = useLibraryActions();
   const { openFile, picking, error } = useOpenFile();
-  // Passing a huge cap reads the cache size without deleting anything.
+  // Hack: there is no "get cache size" native call, so trimThumbnailCache with an effectively infinite cap is used
+  // as one. Nothing is under that cap, so nothing is deleted and the call just returns the current size in bytes.
+  // Replace with a real size query if the native module ever gets one.
   const cacheSize = useLibraryQuery('thumbnail-cache-size', () => VlcPlayer.trimThumbnailCache(Number.MAX_SAFE_INTEGER));
   const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   const scanning = scanStatus === 'scanning';
   const lastScan = scanning
@@ -44,10 +47,13 @@ export function LibrarySettingsSection() {
 
   const clearThumbnails = async () => {
     setClearing(true);
+    setClearError(null);
     try {
       await VlcPlayer.trimThumbnailCache(0);
       clearThumbnailMemoryCache();
       dispatch(libraryChanged());
+    } catch (caught) {
+      setClearError(caught instanceof Error ? caught.message : 'Thumbnails could not be cleared.');
     } finally {
       setClearing(false);
     }
@@ -85,6 +91,16 @@ export function LibrarySettingsSection() {
         />
         <Button label={picking ? 'Opening…' : 'Open a file'} disabled={picking} onPress={openFile} />
       </View>
+      {clearError ? (
+        <ThemedText type="small" accessibilityRole="alert" style={{ color: theme.danger }}>
+          Couldn&apos;t clear thumbnails: {clearError}
+        </ThemedText>
+      ) : null}
+      {scanWarning && !scanning ? (
+        <ThemedText type="small" accessibilityRole="alert" style={{ color: theme.danger }}>
+          Last scan was incomplete: {scanWarning}.
+        </ThemedText>
+      ) : null}
       {error ? (
         <ThemedText type="small" accessibilityRole="alert" style={{ color: theme.danger }}>
           {error}
