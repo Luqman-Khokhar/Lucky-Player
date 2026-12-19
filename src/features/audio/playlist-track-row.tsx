@@ -19,6 +19,12 @@ type PlaylistTrackRowProps = {
   onToggleFavorite: (track: LibraryTrack) => void;
   onMove: (from: number, to: number) => void;
   onRemove: (track: LibraryTrack) => void;
+  /** Selection and the ⋮ menu; only in the normal (not editing) mode. */
+  selecting?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (track: LibraryTrack) => void;
+  onLongPress?: (track: LibraryTrack) => void;
+  onMore?: (track: LibraryTrack) => void;
 };
 
 export const PlaylistTrackRow = memo(function PlaylistTrackRow({
@@ -31,11 +37,27 @@ export const PlaylistTrackRow = memo(function PlaylistTrackRow({
   onToggleFavorite,
   onMove,
   onRemove,
+  selecting,
+  selected,
+  onToggleSelect,
+  onLongPress,
+  onMore,
 }: PlaylistTrackRowProps) {
   const theme = useTheme();
 
   if (!editing) {
-    return <TrackRow track={track} onPress={onPress} onToggleFavorite={onToggleFavorite} />;
+    return (
+      <TrackRow
+        track={track}
+        onPress={onPress}
+        onToggleFavorite={onToggleFavorite}
+        selecting={selecting}
+        selected={selected}
+        onToggleSelect={onToggleSelect}
+        onLongPress={onLongPress}
+        onMore={onMore}
+      />
+    );
   }
 
   return (

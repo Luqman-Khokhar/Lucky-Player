@@ -5,11 +5,15 @@ import { StyleSheet, View } from 'react-native';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { SelectionBar } from '@/components/ui/selection-bar';
 import { SearchField } from '@/components/ui/search-field';
 import { StateView } from '@/components/ui/state-view';
 import { Spacing } from '@/constants/theme';
 import { listVideos, type LibraryVideo, type SortDirection, type VideoSortKey } from '@/db';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { MediaOpNotice } from '@/features/media-actions/media-op-notice';
+import { useMediaOpsUi } from '@/features/media-actions/use-media-ops-ui';
+import { VideoOpsSheets } from '@/features/media-actions/video-ops-sheets';
 import { useAppSelector } from '@/store';
 import { formatCount } from '@/utils/format';
 
@@ -60,6 +64,8 @@ export function VideoListScreen({
 
   const query = { bucketId, favoritesOnly, search: term, sort, direction };
   const videos = useLibraryQuery(`videos:${JSON.stringify(query)}`, () => listVideos(query));
+
+  const ui = useMediaOpsUi('video', videos.data);
 
   const play = useCallback((video: LibraryVideo) => playVideo(video, videos.data ?? []), [playVideo, videos.data]);
 
@@ -117,8 +123,16 @@ export function VideoListScreen({
         data={videos.data}
         keyExtractor={(video) => video.uri}
         renderItem={({ item }) => (
-          <VideoRow video={item} showFolder={!bucketId} onPress={play} onToggleFavorite={toggleFavorite} />
+          <VideoRow
+            video={item}
+            showFolder={!bucketId}
+            onPress={play}
+            onToggleFavorite={toggleFavorite}
+            selected={ui.selection.selected.has(item.uri)}
+            {...ui.rowProps}
+          />
         )}
+        extraData={ui.extraData}
         refreshing={scanning}
         onRefresh={rescan}
         keyboardDismissMode="on-drag"
@@ -129,7 +143,7 @@ export function VideoListScreen({
 
   return (
     <ThemedView style={styles.root}>
-      <ScreenHeader title={title} subtitle={subtitle} onBack={onBack} />
+      {ui.bar ? <SelectionBar {...ui.bar} /> : <ScreenHeader title={title} subtitle={subtitle} onBack={onBack} />}
       {segments}
       <PermissionGate>
         <View style={styles.search}>
@@ -159,8 +173,10 @@ export function VideoListScreen({
           }
         />
         {videos.data !== null && videos.error ? <QueryErrorBanner message={videos.error} onRetry={videos.reload} /> : null}
+        <MediaOpNotice {...ui.notice} />
         {renderList()}
       </PermissionGate>
+      <VideoOpsSheets ui={ui} onToggleFavorite={toggleFavorite} />
     </ThemedView>
   );
 }

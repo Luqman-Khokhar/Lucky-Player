@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { SelectionBar } from '@/components/ui/selection-bar';
 import { SearchField } from '@/components/ui/search-field';
 import { StateView } from '@/components/ui/state-view';
 import { Spacing } from '@/constants/theme';
@@ -15,6 +16,9 @@ import { SortChips, type SortOption } from '@/features/library/sort-chips';
 import { useLibraryActions } from '@/features/library/use-library-actions';
 import { useLibraryQuery } from '@/features/library/use-library-query';
 import { QueryErrorBanner } from '@/features/library/query-error-banner';
+import { MediaOpNotice } from '@/features/media-actions/media-op-notice';
+import { RenameSheet } from '@/features/media-actions/rename-sheet';
+import { useMediaOpsUi } from '@/features/media-actions/use-media-ops-ui';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useAppSelector } from '@/store';
 import { formatCount } from '@/utils/format';
@@ -70,6 +74,8 @@ export function TrackListScreen({
   const inAlbum = albumId != null;
   const query = { bucketId, albumId, favoritesOnly, search: term, sort, direction };
   const tracks = useLibraryQuery(`tracks:${JSON.stringify(query)}`, () => listTracks(query));
+
+  const ui = useMediaOpsUi('audio', tracks.data);
 
   const play = useCallback((track: LibraryTrack) => playTrack(track, tracks.data ?? []), [playTrack, tracks.data]);
 
@@ -141,9 +147,12 @@ export function TrackListScreen({
             showTrackNumber={inAlbum}
             onPress={play}
             onToggleFavorite={toggleFavorite}
+            selected={ui.selection.selected.has(item.uri)}
+            {...ui.rowProps}
             onMore={setMenuTrack}
           />
         )}
+        extraData={ui.extraData}
         refreshing={scanning}
         onRefresh={rescan}
         keyboardDismissMode="on-drag"
@@ -154,7 +163,7 @@ export function TrackListScreen({
 
   return (
     <ThemedView style={styles.root}>
-      <ScreenHeader title={title} subtitle={subtitle} onBack={onBack} />
+      {ui.bar ? <SelectionBar {...ui.bar} /> : <ScreenHeader title={title} subtitle={subtitle} onBack={onBack} />}
       {segments}
       <PermissionGate>
         {inAlbum ? null : (
@@ -188,6 +197,7 @@ export function TrackListScreen({
           </>
         )}
         {tracks.data !== null && tracks.error ? <QueryErrorBanner message={tracks.error} onRetry={tracks.reload} /> : null}
+        <MediaOpNotice {...ui.notice} />
         {renderList()}
       </PermissionGate>
 
@@ -204,7 +214,24 @@ export function TrackListScreen({
           toggleFavorite(track);
           setMenuTrack(null);
         }}
+        fileActions={
+          ui.enabled
+            ? {
+                canRename: ui.canRename,
+                canDelete: ui.canDelete,
+                onRename: (track) => {
+                  setMenuTrack(null);
+                  ui.startRename(track);
+                },
+                onDelete: (track) => {
+                  setMenuTrack(null);
+                  ui.deleteFromMenu(track);
+                },
+              }
+            : undefined
+        }
       />
+      <RenameSheet {...ui.renameSheet} />
       <AddToPlaylistSheet
         tracks={playlistTrack ? [playlistTrack] : []}
         open={playlistTrack !== null}
