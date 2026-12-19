@@ -48,6 +48,9 @@ object AudioPlayback {
   private const val EMIT_INTERVAL_MS = 500L
   /** Pressing previous this far into a track restarts it instead of stepping back. */
   private const val RESTART_THRESHOLD_MS = 3_000L
+  /** Unplayable tracks skipped in a row before playback gives up and waits for the user. */
+  private const val MAX_AUTO_SKIPS = 3
+  private const val AUTO_SKIP_DELAY_MS = 400L
 
   /** Sends state to JS. */
   var listener: ((Map<String, Any?>) -> Unit)? = null
@@ -91,6 +94,11 @@ object AudioPlayback {
   /** True while another app holds focus, so playback resumes by itself when focus comes back. */
   private var pausedByFocusLoss = false
   private var lastEmitAt = 0L
+  private var errorCode: String? = null
+  private var errorMessage: String? = null
+  /** Bumped per failure so JS can tell two failures with the same text apart. */
+  private var errorId = 0
+  private var consecutiveFailures = 0
   private var artBitmap: Bitmap? = null
   private var artBitmapKey: String? = null
 
@@ -119,6 +127,7 @@ object AudioPlayback {
       stop()
       return
     }
+    consecutiveFailures = 0
     queue = parsed.toMutableList()
     unshuffled = parsed
     currentIndex = startIndex.coerceIn(0, queue.size - 1)
@@ -195,6 +204,7 @@ object AudioPlayback {
   fun play() {
     val target = current ?: return
     if (playing) return
+    consecutiveFailures = 0
     if (!requestFocus()) {
       publish()
       return
@@ -223,6 +233,7 @@ object AudioPlayback {
 
   fun next(fromUser: Boolean = true) {
     if (queue.isEmpty()) return
+    if (fromUser) consecutiveFailures = 0
     val last = currentIndex >= queue.size - 1
     if (last && repeat == REPEAT_OFF && !fromUser) {
       // The queue ran out on its own: stop at the end instead of wrapping around.
@@ -238,6 +249,7 @@ object AudioPlayback {
 
   fun previous() {
     if (queue.isEmpty()) return
+    consecutiveFailures = 0
     if (positionMs > RESTART_THRESHOLD_MS) {
       seek(0)
       return
@@ -248,6 +260,7 @@ object AudioPlayback {
 
   fun playIndex(index: Int) {
     if (index !in queue.indices) return
+    consecutiveFailures = 0
     currentIndex = index
     openCurrent(0, autoPlay = true)
   }
@@ -293,6 +306,9 @@ object AudioPlayback {
     playing = false
     loading = false
     pausedByFocusLoss = false
+    errorCode = null
+    errorMessage = null
+    consecutiveFailures = 0
     queue = mutableListOf()
     unshuffled = emptyList()
     currentIndex = -1
@@ -345,6 +361,8 @@ object AudioPlayback {
     durationMs = item.durationMs
     playing = autoPlay
     loading = true
+    errorCode = null
+    errorMessage = null
     pausedByFocusLoss = false
     if (artBitmapKey != artKeyOf(item)) releaseArt()
     updateSessionMetadata(item)
@@ -365,6 +383,9 @@ object AudioPlayback {
         return@onWorker
       } catch (e: SecurityException) {
         postIfCurrent(gen) { fail("permission_denied", e.message ?: "No permission to read this track") }
+        return@onWorker
+      } catch (e: Exception) {
+        postIfCurrent(gen) { fail("open_failed", e.message ?: "Cannot open this track") }
         return@onWorker
       }
       descriptor = opened.descriptor
@@ -406,6 +427,7 @@ object AudioPlayback {
         publish(force = true)
       }
       MediaPlayer.Event.Playing -> {
+        consecutiveFailures = 0
         playing = true
         loading = false
         publish(force = true)
@@ -415,7 +437,10 @@ object AudioPlayback {
         publish(force = true)
       }
       MediaPlayer.Event.EndReached -> onEndReached()
-      MediaPlayer.Event.EncounteredError -> fail("playback_failed", "This track could not be played")
+      // A late error from a track that already failed or was replaced must not count against the current one.
+      MediaPlayer.Event.EncounteredError -> if (loading || playing) {
+        fail("playback_failed", "Could not play ${current?.title ?: "this track"}")
+      }
     }
   }
 
@@ -462,8 +487,18 @@ object AudioPlayback {
   private fun fail(code: String, message: String) {
     playing = false
     loading = false
-    listener?.invoke(snapshot() + mapOf("errorCode" to code, "errorMessage" to message))
-    notificationListener?.invoke()
+    consecutiveFailures++
+    errorCode = code
+    errorMessage = message
+    errorId++
+    updateSessionState()
+    publish(force = true)
+    if (consecutiveFailures <= MAX_AUTO_SKIPS && queue.size > 1) {
+      val gen = generation
+      mainHandler.postDelayed({
+        if (gen == generation) next(fromUser = false)
+      }, AUTO_SKIP_DELAY_MS)
+    }
   }
 
   /** Shuffles the queue in place, leaving the track at [keeping] first so playback does not jump. */
@@ -585,7 +620,10 @@ object AudioPlayback {
       "queueVersion" to queueVersion,
       "repeat" to repeat,
       "shuffle" to shuffle,
-      "rate" to rate.toDouble()
+      "rate" to rate.toDouble(),
+      "errorCode" to errorCode,
+      "errorMessage" to errorMessage,
+      "errorId" to errorId
     )
   }
 

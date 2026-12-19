@@ -213,6 +213,8 @@ export type AudioPlaybackState = {
   /** Set only on the state that reports a failure. */
   errorCode?: string;
   errorMessage?: string;
+  /** Counts failures, so two failures with the same message are still told apart. */
+  errorId?: number;
 };
 
 export type PickedFolder = {
