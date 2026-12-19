@@ -146,16 +146,13 @@ object AudioPlayback {
   /** Moves a queued track. Indexes are positions in the play order, as the queue screen shows them. */
   fun queueMove(from: Int, to: Int) {
     if (from !in queue.indices || to !in queue.indices || from == to) return
+    val playingItem = current
     val item = queue.removeAt(from)
     queue.add(to, item)
-    currentIndex = when {
-      // The playing track moved: follow it.
-      currentIndex == from -> to
-      // A track moved across the playing one: its index shifts by one.
-      from < currentIndex && to >= currentIndex -> currentIndex - 1
-      from > currentIndex && to <= currentIndex -> currentIndex + 1
-      else -> currentIndex
-    }
+    // Identity, not equality: the same file can be queued twice.
+    currentIndex = queue.indexOfFirst { it === playingItem }.coerceAtLeast(0)
+    // With shuffle off the play order is the user's order, so a manual move must survive turning shuffle on and off.
+    if (!shuffle) unshuffled = queue.toList()
     queueVersion++
     publish(force = true)
   }
@@ -164,8 +161,7 @@ object AudioPlayback {
   fun queueRemove(index: Int) {
     if (index !in queue.indices) return
     val removed = queue.removeAt(index)
-    val inUnshuffled = unshuffled.indexOfFirst { it.uri == removed.uri }
-    if (inUnshuffled >= 0) unshuffled = unshuffled.filterIndexed { position, _ -> position != inUnshuffled }
+    unshuffled = unshuffled.filter { it !== removed }
     queueVersion++
     if (queue.isEmpty()) {
       stop()
@@ -275,12 +271,12 @@ object AudioPlayback {
   fun setShuffle(enabled: Boolean) {
     if (shuffle == enabled) return
     shuffle = enabled
-    val playingUri = current?.uri
+    val playingItem = current
     if (enabled) {
       shuffleQueue(keeping = currentIndex)
     } else {
       queue = unshuffled.toMutableList()
-      currentIndex = queue.indexOfFirst { it.uri == playingUri }.coerceAtLeast(0)
+      currentIndex = queue.indexOfFirst { it === playingItem }.coerceAtLeast(0)
     }
     queueVersion++
     publish(force = true)
@@ -475,7 +471,7 @@ object AudioPlayback {
     val playing = queue.getOrNull(keeping)
     queue.shuffle()
     if (playing != null) {
-      queue.remove(playing)
+      queue.removeAt(queue.indexOfFirst { it === playing })
       queue.add(0, playing)
     }
     currentIndex = 0
