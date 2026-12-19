@@ -63,6 +63,9 @@ object CastSession {
 
     @Volatile
     var canControl = false
+
+    /** Everything written to this laptop goes through here, so a slow one cannot hold up the others. */
+    val outbox = CastOutbox(socket, CastSession.drainPool) { CastSession.evictSlowReceiver(this) }
   }
 
   /** What one laptop last said about the video it is showing. */
@@ -118,8 +121,9 @@ object CastSession {
   private val random = SecureRandom()
 
   // Writing to a socket is forbidden on the main thread, and the app's buttons and the notification both call in
-  // from there. One thread keeps every message to a laptop in order, whoever asked for it.
-  private val sender: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+  // from there. Each laptop's outbox drains here, one write at a time per laptop, so its messages stay in order.
+  // At most a few threads exist: one per connected laptop.
+  private val drainPool: ExecutorService = Executors.newCachedThreadPool { runnable ->
     Thread(runnable, "cast-send").apply { isDaemon = true }
   }
 
@@ -853,8 +857,11 @@ object CastSession {
       resume = active?.takeIf { it.targets.contains(id) }
       appContext
     }
-    // The same laptop reconnected before its old connection timed out.
-    replaced?.socket?.close()
+    // The same laptop reconnected before its old connection timed out; whatever was still queued for it is dropped.
+    replaced?.let {
+      it.outbox.discard()
+      it.socket.abort()
+    }
     Log.i(TAG, "Laptop connected: ${receiver.name}${if (receiver.allowed) "" else " (waiting for approval)"}")
 
     if (!receiver.allowed) {
@@ -941,7 +948,17 @@ object CastSession {
   private fun tick() {
     val (targets, context) = synchronized(lock) { receivers.values.toList() to appContext }
     val beat = message("heartbeat")
-    targets.forEach { if (!it.socket.sendText(beat)) remove(it) }
+    targets.forEach {
+      // A laptop that stopped reading holds its writer in place; cutting the socket frees the writer.
+      if (it.outbox.abortIfStuck()) {
+        Log.w(TAG, "${it.name} stopped reading; disconnecting it")
+        remove(it)
+      } else if (it.socket.closed) {
+        remove(it)
+      } else {
+        it.outbox.sendHeartbeat(beat)
+      }
+    }
     context ?: return
     // The phone can move to another Wi-Fi or turn its hotspot on or off while casting.
     val latest = CastNetwork.localAddress(context)
@@ -957,22 +974,34 @@ object CastSession {
 
   private fun send(receiver: Receiver?, text: String) {
     val target = receiver ?: return
-    runCatching { sender.execute { target.socket.sendText(text) } }
+    target.outbox.sendText(text)
   }
 
   private fun sendBinary(receiver: Receiver?, data: ByteArray) {
     val target = receiver ?: return
-    runCatching { sender.execute { target.socket.sendBinary(data) } }
+    target.outbox.sendBinary(data)
   }
 
   /** Says goodbye and closes, in that order and off the caller's thread. */
   private fun closeReceiver(receiver: Receiver, farewell: String?) {
-    runCatching {
-      sender.execute {
-        if (farewell != null) receiver.socket.sendText(farewell)
-        receiver.socket.close()
+    receiver.outbox.closeWith(farewell)
+  }
+
+  /**
+   * A laptop whose queue of video overflowed cannot keep up. It is dropped so the others are not held back and the
+   * phone does not keep converting for it. Runs on its own thread: the caller is the converter, which dropping the
+   * last laptop would stop and wait for.
+   */
+  private fun evictSlowReceiver(receiver: Receiver) {
+    Log.w(TAG, "${receiver.name} cannot keep up with the video; disconnecting it")
+    Thread({
+      remove(receiver)
+      closeReceiver(receiver, null)
+      synchronized(lock) { active }?.let { item ->
+        item.transcode?.setReceiverCount(currentTargets(item).size)
       }
-    }
+      emitPlayback()
+    }, "cast-evict").apply { isDaemon = true }.start()
   }
 
   // endregion

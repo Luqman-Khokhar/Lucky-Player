@@ -132,6 +132,15 @@ internal class CastWebSocket(
     }
   }
 
+  /** Cuts the connection without waiting for a write in progress, which holds the write lock. */
+  fun abort() {
+    closed = true
+    try {
+      socket.close()
+    } catch (_: IOException) {
+    }
+  }
+
   fun close() {
     if (closed) return
     closed = true
