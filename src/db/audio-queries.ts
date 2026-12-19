@@ -3,6 +3,7 @@ import type { ScannedAudio } from '@modules/vlc-player';
 import { getDatabase } from './connection';
 import { hashString } from './hash';
 import type { SortDirection } from './library-queries';
+import { shouldPrune, type SyncOptions } from './shared';
 
 export type TrackSortKey = 'name' | 'artist' | 'album' | 'date' | 'duration';
 export type AlbumSortKey = 'name' | 'artist' | 'date' | 'count';
@@ -108,11 +109,17 @@ function escapeLike(term: string): string {
 }
 
 /** Upserts a full MediaStore audio scan and soft-deletes tracks that disappeared since the previous scan. */
-export async function syncScannedAudio(tracks: ScannedAudio[]): Promise<{ total: number; removed: number }> {
+export async function syncScannedAudio(
+  tracks: ScannedAudio[],
+  options?: SyncOptions
+): Promise<{ total: number; removed: number }> {
   const db = await getDatabase();
   const scanId = Date.now();
   let removed = 0;
   await db.withExclusiveTransactionAsync(async (txn) => {
+    const existing = await txn.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM audio WHERE source = 'mediastore' AND deleted_at IS NULL`
+    );
     const statement = await txn.prepareAsync(`
       INSERT INTO audio (uri, media_id, name, title, artist, album, album_id, track_no, year, folder, bucket_id,
                          relative_path, size, duration, mime_type, mtime, added_at, source, scan_id, deleted_at)
@@ -150,6 +157,7 @@ export async function syncScannedAudio(tracks: ScannedAudio[]): Promise<{ total:
     } finally {
       await statement.finalizeAsync();
     }
+    if (!shouldPrune('audio', tracks.length, existing?.count ?? 0, options)) return;
     const result = await txn.runAsync(
       `UPDATE audio SET deleted_at = ? WHERE source = 'mediastore' AND scan_id != ? AND deleted_at IS NULL`,
       [scanId, scanId]

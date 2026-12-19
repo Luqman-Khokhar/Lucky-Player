@@ -66,12 +66,17 @@ export const resolveLibraryPermission = createAsyncThunk(
 /** MediaStore videos and music (when allowed) plus every added folder, then keeps the thumbnail cache under its cap. */
 export const scanLibrary = createAsyncThunk(
   'library/scan',
-  async (_options: void | { force?: boolean }, { getState }) => {
+  async (options: void | { force?: boolean; forcePrune?: boolean }, { getState }) => {
     const { library } = getState() as { library: LibraryState };
+    const syncOptions = {
+      // Limited access lists only the selected files, so absent ones are not deleted ones.
+      prune: library.permission === 'granted',
+      force: typeof options === 'object' && options.forcePrune === true,
+    };
     if (library.permission !== 'denied') {
-      await syncScannedVideos(await VlcPlayer.scanVideos());
+      await syncScannedVideos(await VlcPlayer.scanVideos(), syncOptions);
       try {
-        await syncScannedAudio(await VlcPlayer.scanAudio());
+        await syncScannedAudio(await VlcPlayer.scanAudio(), syncOptions);
       } catch (error) {
         // Audio access can be refused on its own; the video library must still scan.
         console.warn('[library] audio scan failed', error);
@@ -79,7 +84,7 @@ export const scanLibrary = createAsyncThunk(
     }
     for (const source of await listFolderSources()) {
       try {
-        await syncFolderVideos(source.id, await VlcPlayer.scanFolder(source.treeUri));
+        await syncFolderVideos(source.id, await VlcPlayer.scanFolder(source.treeUri), { force: syncOptions.force });
       } catch (error) {
         // One unreadable folder must not fail the whole scan; Settings shows the error.
         await markFolderScanFailed(source.id, messageOf(error, 'Scan failed'));

@@ -26,7 +26,7 @@ export function useLibraryActions() {
   }, []);
 
   const rescan = useCallback(() => {
-    dispatch(scanLibrary({ force: true }));
+    dispatch(scanLibrary({ force: true, forcePrune: true }));
   }, [dispatch]);
 
   const toggleFavorite = useCallback(
