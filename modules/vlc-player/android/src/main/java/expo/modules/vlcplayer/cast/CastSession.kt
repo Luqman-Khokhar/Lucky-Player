@@ -34,6 +34,10 @@ object CastSession {
   private const val TAG = "CastSession"
   private const val TICK_MS = 5_000L
   private const val MAX_RECEIVERS = 4
+  // A connection that has not said hello, or not entered the code, is cut off after these; pings do not extend them.
+  private const val HELLO_DEADLINE_MS = 15_000L
+  private const val PAIR_DEADLINE_MS = 60_000L
+  private const val PRE_AUTH_MAX_BYTES = 4 * 1024L
   private val PLAYBACK_STATUSES = setOf("loading", "blocked", "buffering", "playing", "paused", "ended", "error")
   // MEDIA_ERR_DECODE and MEDIA_ERR_SRC_NOT_SUPPORTED from a laptop's video element.
   private val DECODE_ERROR_CODES = setOf(3, 4)
@@ -752,6 +756,9 @@ object CastSession {
   private fun serveReceiver(socket: CastWebSocket, request: CastHttpServer.Request) {
     var hello: JSONObject? = null
     var receiver: Receiver? = null
+    var awaitingCode = false
+    // Nobody here is trusted yet: a short time to say hello, and only small messages until the code is right.
+    socket.limitUntil(HELLO_DEADLINE_MS, PRE_AUTH_MAX_BYTES)
     try {
       while (true) {
         val text = socket.readText() ?: break
@@ -764,9 +771,21 @@ object CastSession {
           "hello" -> if (receiver == null) {
             hello = incoming
             receiver = onHello(socket, incoming)
+            if (receiver != null) {
+              socket.clearLimits()
+              request.promote()
+            } else if (!awaitingCode) {
+              // Waiting for the code: the deadline is set once, so repeating hello does not stretch it.
+              awaitingCode = true
+              socket.limitUntil(PAIR_DEADLINE_MS, PRE_AUTH_MAX_BYTES)
+            }
           }
           "pair" -> if (receiver == null) {
             receiver = hello?.let { onPair(socket, request, it, incoming.optString("code").trim()) }
+            if (receiver != null) {
+              socket.clearLimits()
+              request.promote()
+            }
           }
           "state" -> receiver?.let { onReceiverState(it, incoming) }
           // A laptop's own controls; only one the phone trusts may move what everyone is watching.
