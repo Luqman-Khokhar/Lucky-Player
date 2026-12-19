@@ -37,6 +37,10 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
     }),
     shallowEqual
   );
+  // Added to settings separately; read defensively until it exists. Fill the screen in landscape unless turned off.
+  const fillScreenLandscape = useAppSelector(
+    (state) => (state.settings as { fillScreenLandscape?: boolean }).fillScreenLandscape ?? true
+  );
   const { width, height } = useWindowDimensions();
   const { prepared, progressRef, reportProgress, markEnded, rememberFallback, restartFromCurrent, saveChoices } =
     usePlaybackSession(uri, settings);
@@ -54,6 +58,7 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
   const [aspect, setAspect] = useState<AspectMode>(settings.defaultAspect);
   // Once the aspect ratio is picked by hand, rotating no longer changes it for the rest of this video.
   const aspectChosen = useRef(false);
+  const appliedAspect = useRef<AspectMode>(settings.defaultAspect);
   const [zoom, setZoom] = useState(1);
   const [boosted, setBoosted] = useState(false);
   const [hwOverride, setHwOverride] = useState<HwDecodingMode | null>(null);
@@ -84,9 +89,13 @@ export function usePlayerController(uri: string | undefined, onEnded?: () => voi
   const landscape = width > height;
   useEffect(() => {
     if (aspectChosen.current) return;
-    setAspect(landscape ? 'fitScreen' : settings.defaultAspect);
+    const next = landscape && fillScreenLandscape ? 'fitScreen' : settings.defaultAspect;
+    // The zoom only resets when the aspect really changes, so a pinch survives unrelated re-evaluations.
+    if (appliedAspect.current === next) return;
+    appliedAspect.current = next;
+    setAspect(next);
     setZoom(1);
-  }, [landscape, settings.defaultAspect]);
+  }, [landscape, fillScreenLandscape, settings.defaultAspect]);
 
   const seekTo = useCallback(
     (positionMs: number) => {
