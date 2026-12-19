@@ -47,7 +47,11 @@ export function BoostPanel() {
           />
         </View>
 
-        <ThemedText type="title" style={styles.value} accessibilityElementsHidden>
+        <ThemedText
+          type="title"
+          style={styles.value}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants">
           {`+${boostPercent}%`}
         </ThemedText>
 

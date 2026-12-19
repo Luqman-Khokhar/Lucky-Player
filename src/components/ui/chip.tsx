@@ -12,16 +12,18 @@ type ChipProps = {
   onPress: () => void;
   icon?: IconName;
   accessibilityLabel?: string;
+  /** Exclusive choice inside a radiogroup: announced as a radio button with a checked state. */
+  radio?: boolean;
 };
 
-export function Chip({ label, selected, onPress, icon, accessibilityLabel }: ChipProps) {
+export function Chip({ label, selected, onPress, icon, accessibilityLabel, radio }: ChipProps) {
   const theme = useTheme();
   const color = selected ? theme.accentText : theme.textSecondary;
 
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityRole={radio ? 'radio' : 'button'}
+      accessibilityState={radio ? { checked: selected } : { selected }}
       accessibilityLabel={accessibilityLabel ?? label}
       onPress={onPress}
       hitSlop={Spacing.one}

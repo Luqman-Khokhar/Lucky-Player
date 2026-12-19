@@ -20,7 +20,7 @@ function messageFor(error: ErrorEventPayload): string {
     case 'open_failed':
       return 'The file could not be opened. It may have been moved, deleted, or is still downloading.';
     default:
-      return 'This video could not be played. Try switching the decoder in settings, then retry.';
+      return 'This video could not be played. Retry, or go back and change the default decoder in Settings.';
   }
 }
 
@@ -37,6 +37,15 @@ export function PlayerErrorPanel({ error, onRetry, onBack }: PlayerErrorPanelPro
         <ThemedText type="small" style={[styles.body, { color: theme.playerTextSecondary }]}>
           {messageFor(error)}
         </ThemedText>
+        {error.message ? (
+          <ThemedText
+            type="small"
+            selectable
+            numberOfLines={4}
+            style={[styles.body, { color: theme.playerTextSecondary }]}>
+            {error.message}
+          </ThemedText>
+        ) : null}
         <View style={styles.actions}>
           <Button label="Go back" variant="secondary" onPress={onBack} />
           <Button label="Retry" onPress={onRetry} />

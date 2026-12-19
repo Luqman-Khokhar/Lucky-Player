@@ -57,7 +57,8 @@ export function usePlayerGestures(options: Options) {
 
   const zoomRef = useRef(zoom);
   const swipe = useRef<{ mode: SwipeMode; start: number; target: number }>({ mode: 'seek', start: 0, target: 0 });
-  const pinch = useRef({ start: 1, last: 1 });
+  const pinch = useRef({ start: 1, last: 1, applied: 1 });
+  const pinchFrame = useRef<number | null>(null);
   const boosting = useRef(false);
   const hudOwner = useRef<HudOwner | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -74,6 +75,13 @@ export function usePlayerGestures(options: Options) {
 
   useEffect(() => () => clearTimeout(hideTimer.current), []);
 
+  useEffect(
+    () => () => {
+      if (pinchFrame.current !== null) cancelAnimationFrame(pinchFrame.current);
+    },
+    []
+  );
+
   const gesture = useMemo(() => {
     const show = (owner: HudOwner, next: GestureHud) => {
       clearTimeout(hideTimer.current);
@@ -87,6 +95,20 @@ export function usePlayerGestures(options: Options) {
         hudOwner.current = null;
         setHud(null);
       }, delayMs);
+    };
+    const cancelPinchFrame = () => {
+      if (pinchFrame.current === null) return;
+      cancelAnimationFrame(pinchFrame.current);
+      pinchFrame.current = null;
+    };
+    // Applies the latest pinch value once per frame; an unchanged value touches neither zoom nor the HUD.
+    const applyPinch = () => {
+      pinchFrame.current = null;
+      const next = pinch.current.last;
+      if (next === pinch.current.applied) return;
+      pinch.current.applied = next;
+      onZoom(next);
+      show('pinch', { kind: 'zoom', value: next });
     };
     const verticalRange = Math.max(1, height * VERTICAL_RANGE_RATIO);
 
@@ -136,18 +158,23 @@ export function usePlayerGestures(options: Options) {
       .enabled(!locked)
       .runOnJS(true)
       .onStart(() => {
-        pinch.current = { start: zoomRef.current, last: zoomRef.current };
+        cancelPinchFrame();
+        pinch.current = { start: zoomRef.current, last: zoomRef.current, applied: zoomRef.current };
       })
       .onUpdate((event) => {
-        const next = clamp(pinch.current.start * event.scale, 1, MAX_ZOOM);
-        pinch.current.last = next;
-        onZoom(next);
-        show('pinch', { kind: 'zoom', value: next });
+        pinch.current.last = clamp(pinch.current.start * event.scale, 1, MAX_ZOOM);
+        if (pinchFrame.current === null) pinchFrame.current = requestAnimationFrame(applyPinch);
       })
       .onEnd(() => {
-        if (pinch.current.last < ZOOM_SNAP) onZoom(1);
+        // The final value wins over any frame still waiting.
+        cancelPinchFrame();
+        if (pinch.current.last < ZOOM_SNAP) pinch.current.last = 1;
+        applyPinch();
       })
-      .onFinalize(() => hide('pinch', HUD_LINGER_MS));
+      .onFinalize(() => {
+        cancelPinchFrame();
+        hide('pinch', HUD_LINGER_MS);
+      });
 
     const hold = Gesture.LongPress()
       .enabled(!locked)

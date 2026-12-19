@@ -64,22 +64,24 @@ export function MiniPlayer() {
         <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
           <View style={[styles.progressFill, { width: `${progress * 100}%`, backgroundColor: theme.accent }]} />
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open the player for ${audio.title ?? 'the current track'}`}
-          accessibilityHint="Swipe up on the bar to open it too"
-          onPress={open}
-          style={({ pressed }) => [styles.content, pressed && { backgroundColor: theme.backgroundSelected }]}>
-          <AlbumArt uri={audio.uri} artKey={audio.artKey ?? audio.uri} width={ART_WIDTH} />
-          <View style={styles.text}>
-            <ThemedText numberOfLines={1} style={styles.title}>
-              {audio.title ?? ''}
-            </ThemedText>
-            <ThemedText type="caption" themeColor="textTertiary" numberOfLines={1}>
-              {audio.artist || 'Unknown artist'}
-            </ThemedText>
-          </View>
-          <Icon name="keyboard_arrow_up" size={20} color={theme.textSecondary} />
+        <View style={styles.content}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Open the player for ${audio.title ?? 'the current track'}`}
+            accessibilityHint="Swipe up on the bar to open it too"
+            onPress={open}
+            style={({ pressed }) => [styles.press, pressed && { backgroundColor: theme.backgroundSelected }]}>
+            <AlbumArt uri={audio.uri} artKey={audio.artKey ?? audio.uri} width={ART_WIDTH} />
+            <View style={styles.text}>
+              <ThemedText numberOfLines={1} style={styles.title}>
+                {audio.title ?? ''}
+              </ThemedText>
+              <ThemedText type="caption" themeColor="textTertiary" numberOfLines={1}>
+                {audio.artist || 'Unknown artist'}
+              </ThemedText>
+            </View>
+            <Icon name="keyboard_arrow_up" size={20} color={theme.textSecondary} />
+          </Pressable>
           <IconButton
             icon={audio.playing ? 'pause' : 'play_arrow'}
             label={audio.playing ? 'Pause' : 'Play'}
@@ -95,7 +97,7 @@ export function MiniPlayer() {
             pressedColor={theme.backgroundSelected}
             onPress={() => VlcPlayer.audioNext().catch(warn('next'))}
           />
-        </Pressable>
+        </View>
       </View>
     </GestureDetector>
   );
@@ -123,6 +125,12 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.two,
+  },
+  press: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
   },
   text: {
     flex: 1,

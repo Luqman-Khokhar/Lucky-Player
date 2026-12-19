@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
@@ -28,8 +28,19 @@ type SliderProps = {
 
 function snap(ratio: number, min: number, max: number, step: number): number {
   'worklet';
-  const raw = min + Math.min(1, Math.max(0, ratio)) * (max - min);
-  return Math.min(max, Math.max(min, Math.round(raw / step) * step));
+  const span = max - min;
+  if (!(span > 0)) return min;
+  const safeStep = step >= 1e-6 ? step : 1e-6;
+  const raw = min + Math.min(1, Math.max(0, ratio)) * span;
+  return Math.min(max, Math.max(min, Math.round(raw / safeStep) * safeStep));
+}
+
+function useLatestCallback(callback: (value: number) => void): (value: number) => void {
+  const ref = useRef(callback);
+  useEffect(() => {
+    ref.current = callback;
+  }, [callback]);
+  return useCallback((value: number) => ref.current(value), []);
 }
 
 /** Touch and screen-reader slider. Vertical sliders put `max` at the top. */
@@ -50,11 +61,16 @@ export function Slider({
   const length = useSharedValue(0);
   const ratio = useSharedValue(0);
   const dragging = useSharedValue(false);
+  const lastEmitted = useSharedValue(Number.NaN);
   const range = Math.max(1e-6, max - min);
+  const emit = useLatestCallback(onChange);
 
   useEffect(() => {
-    if (!dragging.get()) ratio.set((value - min) / range);
-  }, [value, min, range, ratio, dragging]);
+    if (!dragging.get()) {
+      ratio.set((value - min) / range);
+      lastEmitted.set(value);
+    }
+  }, [value, min, range, ratio, dragging, lastEmitted]);
 
   const gesture = useMemo(() => {
     const update = (position: number) => {
@@ -62,8 +78,11 @@ export function Slider({
       const size = Math.max(1, length.get());
       const next = vertical ? 1 - position / size : position / size;
       const stepped = snap(next, min, max, step);
-      ratio.set((stepped - min) / (max - min));
-      scheduleOnRN(onChange, stepped);
+      const span = max - min;
+      ratio.set(span > 0 ? (stepped - min) / span : 0);
+      if (stepped === lastEmitted.get()) return;
+      lastEmitted.set(stepped);
+      scheduleOnRN(emit, stepped);
     };
     return Gesture.Pan()
       .enabled(!disabled)
@@ -74,7 +93,7 @@ export function Slider({
       })
       .onUpdate((event) => update(vertical ? event.y : event.x))
       .onFinalize(() => dragging.set(false));
-  }, [disabled, vertical, min, max, step, onChange, length, ratio, dragging]);
+  }, [disabled, vertical, min, max, step, emit, length, ratio, dragging, lastEmitted]);
 
   const originRatio = (origin - min) / range;
 
@@ -91,6 +110,7 @@ export function Slider({
   });
 
   const onAccessibilityAction = (event: AccessibilityActionEvent) => {
+    if (disabled) return;
     const delta = event.nativeEvent.actionName === 'increment' ? step : -step;
     onChange(Math.min(max, Math.max(min, value + delta)));
   };
@@ -108,7 +128,7 @@ export function Slider({
         accessibilityLabel={accessibilityLabel}
         accessibilityValue={{ text: accessibilityValueText }}
         accessibilityState={{ disabled }}
-        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        accessibilityActions={disabled ? undefined : [{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={onAccessibilityAction}>
         <View
           style={[

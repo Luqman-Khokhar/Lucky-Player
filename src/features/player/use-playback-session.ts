@@ -10,6 +10,8 @@ import {
 } from '@/db';
 import VlcPlayer, { type DecoderFallbackEventPayload, type HwDecodingMode } from '@modules/vlc-player';
 
+import { isHandedOff } from './use-background-audio';
+
 const SAVE_INTERVAL_MS = 5000;
 const RESUME_MIN_MS = 5000;
 const RESUME_END_GUARD_MS = 10000;
@@ -77,22 +79,33 @@ export function usePlaybackSession(uri: string | undefined, { hwDecoding, resume
     };
   }, [uri, hwDecoding, resumePlayback]);
 
+  const reportProgress = useCallback((position: number, duration: number) => {
+    progressRef.current = { position, duration };
+  }, []);
+
   useEffect(() => {
     if (!uri) return;
-    const save = () => {
+    // Each save takes a number; a poll that finishes after a later save started is dropped, so older never lands over newer.
+    let latestSave = 0;
+    const save = async () => {
+      const ticket = ++latestSave;
+      // While the music service holds the sound, it is the one that knows how far the video has played.
+      if (isHandedOff(uri)) {
+        const audio = await VlcPlayer.getAudioState().catch(() => null);
+        if (ticket !== latestSave) return;
+        if (audio?.active && audio.uri === uri && audio.positionMs >= 0) {
+          reportProgress(audio.positionMs, audio.durationMs > 0 ? audio.durationMs : progressRef.current.duration);
+        }
+      }
       const { position, duration } = progressRef.current;
       if (duration > 0) savePlaybackState(uri, position, duration).catch(warn('save'));
     };
     const id = setInterval(save, SAVE_INTERVAL_MS);
     return () => {
       clearInterval(id);
-      save();
+      save().catch(warn('save'));
     };
-  }, [uri]);
-
-  const reportProgress = useCallback((position: number, duration: number) => {
-    progressRef.current = { position, duration };
-  }, []);
+  }, [uri, reportProgress]);
 
   const markEnded = useCallback(() => {
     progressRef.current = { position: 0, duration: progressRef.current.duration };
