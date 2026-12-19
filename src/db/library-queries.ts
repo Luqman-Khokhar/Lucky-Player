@@ -2,7 +2,7 @@ import type { ScannedVideo } from '@modules/vlc-player';
 
 import { getDatabase } from './connection';
 import { hashString } from './hash';
-import { shouldPrune, type SyncOptions } from './shared';
+import { RESUME_END_GUARD_MS, RESUME_MIN_MS, shouldPrune, type SyncOptions } from './shared';
 
 export type SortDirection = 'asc' | 'desc';
 export type VideoSortKey = 'name' | 'date' | 'size' | 'duration';
@@ -163,8 +163,9 @@ export async function listVideos(query: VideoQuery): Promise<LibraryVideo[]> {
 export async function listRecent(limit: number): Promise<LibraryVideo[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<VideoRow>(
-    `${VIDEO_SELECT} WHERE ${VISIBLE} AND p.position > 0 ORDER BY p.updated_at DESC LIMIT ?`,
-    [limit]
+    `${VIDEO_SELECT} WHERE ${VISIBLE} AND p.position >= ?
+       AND (p.duration <= 0 OR p.position < p.duration - ?) ORDER BY p.updated_at DESC LIMIT ?`,
+    [RESUME_MIN_MS, RESUME_END_GUARD_MS, limit]
   );
   return rows.map(toVideo);
 }

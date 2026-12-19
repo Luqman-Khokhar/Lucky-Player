@@ -20,6 +20,7 @@ import { PermissionGate } from './permission-gate';
 import { SortChips, type SortOption } from './sort-chips';
 import { useLibraryActions } from './use-library-actions';
 import { useLibraryQuery } from './use-library-query';
+import { QueryErrorBanner } from '@/features/library/query-error-banner';
 import { usePlayVideo } from './use-play-video';
 import { VideoRow } from './video-row';
 
@@ -157,6 +158,7 @@ export function VideoListScreen({
             ) : undefined
           }
         />
+        {videos.data !== null && videos.error ? <QueryErrorBanner message={videos.error} onRetry={videos.reload} /> : null}
         {renderList()}
       </PermissionGate>
     </ThemedView>
