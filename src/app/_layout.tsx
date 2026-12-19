@@ -2,7 +2,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect, useMemo, type PropsWithChildren } from 'react';
+import { useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Provider } from 'react-redux';
@@ -22,6 +22,9 @@ import { hydrateSound } from '@/store/sound-persistence';
 import VlcPlayer from '@modules/vlc-player';
 
 SplashScreen.preventAutoHideAsync();
+
+/** The native splash stays up at most this long while settings load; the app then starts with the defaults. */
+const HYDRATION_CAP_MS = 1500;
 
 /**
  * Whether a background is dark enough to need light status-bar icons. Themes do not label themselves
@@ -75,14 +78,38 @@ function AppTheme({ children }: PropsWithChildren) {
 }
 
 export default function RootLayout() {
+  const [ready, setReady] = useState(false);
+
   useEffect(() => {
+    let cancelled = false;
+    let capTimer: ReturnType<typeof setTimeout> | undefined;
     VlcPlayer.warmUp().catch((error: unknown) => console.warn('[vlc] warm-up failed', error));
-    hydrateSound();
-    initDatabase()
-      .then(hydrateSettings)
-      .catch((error: unknown) => console.warn('[db] init failed', error));
-    return persistSettingsChanges();
+    const hydration = Promise.all([
+      initDatabase()
+        .then(hydrateSettings)
+        .catch((error: unknown) => console.warn('[db] init failed', error)),
+      hydrateSound(),
+    ]);
+    const cap = new Promise<void>((resolve) => {
+      capTimer = setTimeout(resolve, HYDRATION_CAP_MS);
+    });
+    // Nothing renders until the saved theme is in the store, so the app never flashes the default theme. The
+    // native splash is only hidden by the splash overlay once it mounts, so it covers this wait.
+    Promise.race([hydration, cap])
+      .catch((error: unknown) => console.warn('[app] hydration failed', error))
+      .finally(() => {
+        clearTimeout(capTimer);
+        if (!cancelled) setReady(true);
+      });
+    const stopPersisting = persistSettingsChanges();
+    return () => {
+      cancelled = true;
+      clearTimeout(capTimer);
+      stopPersisting();
+    };
   }, []);
+
+  if (!ready) return null;
 
   return (
     <GestureHandlerRootView style={styles.root}>
