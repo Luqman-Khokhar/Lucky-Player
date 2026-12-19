@@ -31,12 +31,13 @@ export function PlaybackSettingsSection() {
 
       <View style={styles.group}>
         <ThemedText type="small">Default decoder</ThemedText>
-        <View style={styles.chips}>
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Default decoder">
           {DECODER_OPTIONS.map((option) => (
             <Chip
               key={option.value}
               label={option.label}
               accessibilityLabel={`Default decoder: ${option.label}`}
+              radio
               selected={option.value === hwDecoding}
               onPress={() => dispatch(setHwDecoding(option.value))}
             />
@@ -51,12 +52,13 @@ export function PlaybackSettingsSection() {
 
       <View style={styles.group}>
         <ThemedText type="small">Skip back and forward by</ThemedText>
-        <View style={styles.chips}>
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Skip back and forward by">
           {SEEK_STEP_CHOICES.map((seconds) => (
             <Chip
               key={seconds}
               label={`${seconds} s`}
               accessibilityLabel={`Skip by ${seconds} seconds`}
+              radio
               selected={seconds === seekStepSec}
               onPress={() => dispatch(setSeekStep(seconds))}
             />

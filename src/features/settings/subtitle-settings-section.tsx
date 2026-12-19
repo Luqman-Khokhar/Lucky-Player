@@ -26,12 +26,13 @@ export function SubtitleSettingsSection() {
 
       <View style={styles.group}>
         <ThemedText type="small">Text size</ThemedText>
-        <View style={styles.chips}>
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Text size">
           {SUBTITLE_SIZE_OPTIONS.map((option) => (
             <Chip
               key={option.value}
               label={option.label}
               accessibilityLabel={`Subtitle size: ${option.label}`}
+              radio
               selected={option.value === subtitleSize}
               onPress={() => dispatch(setSubtitleSize(option.value))}
             />
@@ -41,12 +42,13 @@ export function SubtitleSettingsSection() {
 
       <View style={styles.group}>
         <ThemedText type="small">Text color</ThemedText>
-        <View style={styles.chips}>
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Text color">
           {SUBTITLE_COLOR_OPTIONS.map((option) => (
             <Chip
               key={option.value}
               label={option.label}
               accessibilityLabel={`Subtitle color: ${option.label}`}
+              radio
               selected={option.value === subtitleColor}
               onPress={() => dispatch(setSubtitleColor(option.value))}
             />

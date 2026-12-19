@@ -70,12 +70,13 @@ export function EqualizerPanel() {
         />
       </View>
 
-      <View style={styles.chips} accessibilityLabel="Presets">
+      <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Presets">
         {EQUALIZER_PRESETS.map((preset) => (
           <Chip
             key={preset.id}
             label={preset.label}
             accessibilityLabel={`Preset: ${preset.label}`}
+            radio
             selected={preset.id === presetId}
             onPress={() => dispatch(selectPreset(preset.id))}
           />
@@ -83,6 +84,7 @@ export function EqualizerPanel() {
         <Chip
           label="Custom"
           accessibilityLabel="Preset: Custom"
+          radio
           selected={presetId === 'custom'}
           onPress={() => dispatch(setCustomGains(gains))}
         />
@@ -91,7 +93,11 @@ export function EqualizerPanel() {
       <View style={styles.bands}>
         {equalizerInfo.centerHz.map((hz, band) => (
           <View key={hz} style={styles.band}>
-            <ThemedText type="small" style={styles.gain} accessibilityElementsHidden>
+            <ThemedText
+              type="small"
+              style={styles.gain}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants">
               {formatGain(gains[band])}
             </ThemedText>
             <View style={styles.bandSlider}>
@@ -108,7 +114,11 @@ export function EqualizerPanel() {
                 accessibilityValueText={`${formatGain(gains[band])} decibels`}
               />
             </View>
-            <ThemedText type="small" themeColor="textSecondary" accessibilityElementsHidden>
+            <ThemedText
+              type="small"
+              themeColor="textSecondary"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants">
               {formatFrequency(hz)}
             </ThemedText>
           </View>
