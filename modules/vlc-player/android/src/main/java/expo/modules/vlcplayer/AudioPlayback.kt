@@ -260,7 +260,8 @@ object AudioPlayback {
     val clamped = if (durationMs > 0) toMs.coerceIn(0, durationMs) else toMs.coerceAtLeast(0)
     positionMs = clamped
     onWorker { player?.time = clamped }
-    publish(force = true)
+    updateSessionState()
+    publish()
   }
 
   fun setRepeat(mode: String) {
