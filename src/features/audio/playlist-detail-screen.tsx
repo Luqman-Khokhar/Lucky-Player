@@ -1,12 +1,13 @@
 import { FlashList } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
 import { ThemedView } from '@/components/themed-view';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { SelectionBar } from '@/components/ui/selection-bar';
 import { StateView } from '@/components/ui/state-view';
 import { Spacing } from '@/constants/theme';
 import {
@@ -17,13 +18,18 @@ import {
   type LibraryTrack,
 } from '@/db';
 import { useLibraryQuery } from '@/features/library/use-library-query';
+import { MediaOpNotice } from '@/features/media-actions/media-op-notice';
+import { RenameSheet } from '@/features/media-actions/rename-sheet';
+import { useMediaOpsUi } from '@/features/media-actions/use-media-ops-ui';
 import { useGoBack } from '@/hooks/use-go-back';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppDispatch } from '@/store';
 import { libraryChanged } from '@/store/library-slice';
 import { formatCount } from '@/utils/format';
 
+import { AddToPlaylistSheet } from './add-to-playlist-sheet';
 import { PlaylistTrackRow } from './playlist-track-row';
+import { TrackActionsSheet } from './track-actions-sheet';
 import { useAudioActions } from './use-audio-actions';
 import { useMiniPlayerInset } from './use-mini-player-inset';
 
@@ -44,7 +50,11 @@ export function PlaylistDetailScreen({ playlistId, name }: PlaylistDetailScreenP
   const miniPlayerInset = useMiniPlayerInset();
   const { playTrack, queueTracks, toggleFavorite } = useAudioActions();
   const [editing, setEditing] = useState(false);
+  const [menuTrack, setMenuTrack] = useState<LibraryTrack | null>(null);
+  const [playlistTrack, setPlaylistTrack] = useState<LibraryTrack | null>(null);
   const tracks = useLibraryQuery(`playlist:${playlistId}`, () => listPlaylistTracks(playlistId));
+  const ui = useMediaOpsUi('audio', tracks.data);
+  const listExtra = useMemo(() => ({ editing, ui: ui.extraData }), [editing, ui.extraData]);
 
   const play = useCallback(
     (track: LibraryTrack) => playTrack(track, tracks.data ?? []),
@@ -128,7 +138,7 @@ export function PlaylistDetailScreen({ playlistId, name }: PlaylistDetailScreenP
         </View>
         <FlashList
           data={list}
-          extraData={editing}
+          extraData={listExtra}
           keyExtractor={(track) => track.uri}
           renderItem={({ item, index }) => (
             <PlaylistTrackRow
@@ -141,6 +151,9 @@ export function PlaylistDetailScreen({ playlistId, name }: PlaylistDetailScreenP
               onToggleFavorite={toggleFavorite}
               onMove={move}
               onRemove={remove}
+              selected={ui.selection.selected.has(item.uri)}
+              {...ui.rowProps}
+              onMore={ui.enabled ? setMenuTrack : undefined}
             />
           )}
           contentContainerStyle={[styles.list, { paddingBottom: styles.list.paddingBottom + miniPlayerInset }]}
@@ -151,6 +164,9 @@ export function PlaylistDetailScreen({ playlistId, name }: PlaylistDetailScreenP
 
   return (
     <ThemedView style={styles.root}>
+      {ui.bar ? (
+        <SelectionBar {...ui.bar} />
+      ) : (
       <ScreenHeader
         title={name}
         subtitle={tracks.data ? formatCount(tracks.data.length, 'track') : undefined}
@@ -174,7 +190,51 @@ export function PlaylistDetailScreen({ playlistId, name }: PlaylistDetailScreenP
           </>
         }
       />
+      )}
+      <MediaOpNotice {...ui.notice} />
       {renderBody()}
+      <TrackActionsSheet
+        track={menuTrack}
+        onClose={() => setMenuTrack(null)}
+        onPlayNext={(track) => {
+          queueTracks([track], true);
+          setMenuTrack(null);
+        }}
+        onAddToQueue={(track) => {
+          queueTracks([track], false);
+          setMenuTrack(null);
+        }}
+        onAddToPlaylist={(track) => {
+          setMenuTrack(null);
+          setPlaylistTrack(track);
+        }}
+        onToggleFavorite={(track) => {
+          toggleFavorite(track);
+          setMenuTrack(null);
+        }}
+        onRemoveFromPlaylist={(track) => {
+          remove(track);
+          setMenuTrack(null);
+        }}
+        fileActions={{
+          canRename: ui.canRename,
+          canDelete: ui.canDelete,
+          onRename: (track) => {
+            setMenuTrack(null);
+            ui.startRename(track);
+          },
+          onDelete: (track) => {
+            setMenuTrack(null);
+            ui.deleteFromMenu(track);
+          },
+        }}
+      />
+      <AddToPlaylistSheet
+        tracks={playlistTrack ? [playlistTrack] : []}
+        open={playlistTrack !== null}
+        onClose={() => setPlaylistTrack(null)}
+      />
+      <RenameSheet {...ui.renameSheet} />
     </ThemedView>
   );
 }
