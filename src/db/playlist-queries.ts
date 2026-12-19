@@ -78,10 +78,13 @@ export async function renamePlaylist(id: number, name: string): Promise<void> {
   await db.runAsync('UPDATE playlists SET name = ? WHERE id = ?', [name.trim(), id]);
 }
 
-/** Soft delete, matching the rest of the schema; the items go with it through the foreign key. */
+/** Soft delete, matching the rest of the schema. The foreign key cascade does not fire for a soft delete, so the items are removed explicitly in the same transaction. */
 export async function deletePlaylist(id: number): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync('UPDATE playlists SET deleted_at = ? WHERE id = ?', [Date.now(), id]);
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    await txn.runAsync('DELETE FROM playlist_items WHERE playlist_id = ?', [id]);
+    await txn.runAsync('UPDATE playlists SET deleted_at = ? WHERE id = ?', [Date.now(), id]);
+  });
 }
 
 /** Appends tracks, skipping any already in the playlist. Resolves how many were actually added. */

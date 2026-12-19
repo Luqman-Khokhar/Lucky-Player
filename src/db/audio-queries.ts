@@ -62,6 +62,7 @@ type TrackRow = Omit<LibraryTrack, 'favorite' | 'artKey'> & { favorite: number; 
 type CoverRow = { coverMediaId: number | null; coverModifiedAt: number };
 
 const VISIBLE = `a.deleted_at IS NULL AND a.hidden = 0`;
+const URI_CHUNK = 500;
 
 const TRACK_SELECT = `
   SELECT a.uri, a.title, a.name, COALESCE(a.artist, '') AS artist, COALESCE(a.album, '') AS album,
@@ -192,11 +193,18 @@ export async function listTracks(query: TrackQuery): Promise<LibraryTrack[]> {
 export async function listTracksByUri(uris: readonly string[]): Promise<LibraryTrack[]> {
   if (uris.length === 0) return [];
   const db = await getDatabase();
-  const placeholders = uris.map(() => '?').join(', ');
-  const rows = await db.getAllAsync<TrackRow>(
-    `${TRACK_SELECT} WHERE ${VISIBLE} AND a.uri IN (${placeholders})`,
-    [...uris]
-  );
+  const rows: TrackRow[] = [];
+  // Chunked: SQLite caps the number of bound variables per statement.
+  for (let i = 0; i < uris.length; i += URI_CHUNK) {
+    const chunk = uris.slice(i, i + URI_CHUNK);
+    const placeholders = chunk.map(() => '?').join(', ');
+    rows.push(
+      ...(await db.getAllAsync<TrackRow>(
+        `${TRACK_SELECT} WHERE ${VISIBLE} AND a.uri IN (${placeholders})`,
+        chunk
+      ))
+    );
+  }
   return rows.map(toTrack);
 }
 
