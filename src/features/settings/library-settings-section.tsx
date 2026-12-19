@@ -26,7 +26,7 @@ const PERMISSION_LABELS: Record<LibraryPermission, string> = {
 export function LibrarySettingsSection() {
   const theme = useTheme();
   const dispatch = useAppDispatch();
-  const { permission, canAskAgain, scanStatus, scanError, lastScanAt, videoCount } = useAppSelector(
+  const { permission, canAskAgain, scanStatus, scanError, scanWarning, lastScanAt, videoCount } = useAppSelector(
     (state) => state.library
   );
   const { rescan, requestAccess, openAppSettings } = useLibraryActions();
@@ -85,6 +85,11 @@ export function LibrarySettingsSection() {
         />
         <Button label={picking ? 'Opening…' : 'Open a file'} disabled={picking} onPress={openFile} />
       </View>
+      {scanWarning && !scanning ? (
+        <ThemedText type="small" accessibilityRole="alert" style={{ color: theme.danger }}>
+          Last scan was incomplete: {scanWarning}.
+        </ThemedText>
+      ) : null}
       {error ? (
         <ThemedText type="small" accessibilityRole="alert" style={{ color: theme.danger }}>
           {error}
