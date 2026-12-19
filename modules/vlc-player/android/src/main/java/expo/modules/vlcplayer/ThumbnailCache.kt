@@ -63,6 +63,16 @@ object ThumbnailCache {
     return total
   }
 
+  /** Removes cached thumbnails and album art of deleted media (files are named m<id>- and art-m<id>-). */
+  fun evict(context: Context, mediaIds: Collection<Long>) {
+    if (mediaIds.isEmpty()) return
+    val files = File(context.cacheDir, "thumbnails").listFiles() ?: return
+    val prefixes = mediaIds.flatMap { listOf("m$it-", "art-m$it-") }
+    for (file in files) {
+      if (prefixes.any { file.name.startsWith(it) }) file.delete()
+    }
+  }
+
   /** Decodes embedded art at the smallest power-of-two reduction that still covers [width], so a 4000px cover never loads in full. */
   private fun decodeSampled(bytes: ByteArray, width: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
