@@ -21,7 +21,15 @@ type TrackRowProps = {
   onToggleFavorite: (track: LibraryTrack) => void;
   /** Opens the row's action menu. Without it the row shows the favorite button instead. */
   onMore?: (track: LibraryTrack) => void;
+  /** Selection mode is on for the list: taps toggle the row instead of playing. */
+  selecting?: boolean;
+  selected?: boolean;
+  /** Passing this turns selection on for the row (rename and delete are available on this phone). */
+  onToggleSelect?: (track: LibraryTrack) => void;
+  onLongPress?: (track: LibraryTrack) => void;
 };
+
+const READ_ONLY_HINT = 'Folder was added read-only';
 
 export const TrackRow = memo(function TrackRow({
   track,
@@ -30,8 +38,14 @@ export const TrackRow = memo(function TrackRow({
   onPress,
   onToggleFavorite,
   onMore,
+  selecting = false,
+  selected = false,
+  onToggleSelect,
+  onLongPress,
 }: TrackRowProps) {
   const theme = useTheme();
+  const selectable = onToggleSelect !== undefined && track.source === 'mediastore';
+  const blocked = selecting && !selectable;
   const second = [track.artist || 'Unknown artist', showFolder ? track.folderName : track.album]
     .filter(Boolean)
     .join(' · ');
@@ -39,11 +53,27 @@ export const TrackRow = memo(function TrackRow({
   return (
     <View style={styles.row}>
       <Pressable
-        accessibilityRole="button"
+        accessibilityRole={selecting ? 'checkbox' : 'button'}
         accessibilityLabel={`${track.title}, ${track.artist || 'unknown artist'}, ${formatTime(track.duration)}`}
-        accessibilityHint={track.position > 0 ? 'Resumes playback' : 'Plays the track'}
-        onPress={() => onPress(track)}
-        style={({ pressed }) => [styles.main, pressed && { backgroundColor: theme.accentSoft }]}>
+        accessibilityHint={
+          blocked ? READ_ONLY_HINT : selecting ? undefined : track.position > 0 ? 'Resumes playback' : 'Plays the track'
+        }
+        accessibilityState={selecting ? { checked: selected, disabled: blocked } : undefined}
+        disabled={blocked}
+        onPress={() => (selecting ? onToggleSelect?.(track) : onPress(track))}
+        onLongPress={selectable && !selecting ? () => onLongPress?.(track) : undefined}
+        style={({ pressed }) => [
+          styles.main,
+          (pressed || selected) && { backgroundColor: theme.accentSoft },
+          blocked && styles.blocked,
+        ]}>
+        {selecting ? (
+          <Icon
+            name={selected ? 'check_circle' : 'radio_button_unchecked'}
+            size={24}
+            color={selected ? theme.accentText : theme.textSecondary}
+          />
+        ) : null}
         {showTrackNumber ? (
           <View style={styles.number}>
             <ThemedText type="small" themeColor="textSecondary" style={styles.numberText}>
@@ -65,10 +95,10 @@ export const TrackRow = memo(function TrackRow({
           {formatTime(track.duration)}
         </ThemedText>
       </Pressable>
-      {track.favorite ? (
+      {selecting ? null : track.favorite ? (
         <Icon name="favorite" size={16} color={theme.danger} />
       ) : null}
-      {onMore ? (
+      {selecting ? null : onMore ? (
         <IconButton
           icon="more_vert"
           label={`More for ${track.title}`}
@@ -103,6 +133,9 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.three,
     borderRadius: Radius.md,
+  },
+  blocked: {
+    opacity: 0.5,
   },
   number: {
     width: ROW_ART_WIDTH / 2,
