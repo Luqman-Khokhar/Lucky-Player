@@ -63,6 +63,7 @@ export function PlayerSession(props: PlayerSessionProps) {
     uri,
     title,
     paused: state.paused,
+    pictureInPictureActive: player.pictureInPicture.active,
     getProgress: player.getProgress,
     onReturn: player.resumeAt,
   });
