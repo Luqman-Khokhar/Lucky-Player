@@ -41,9 +41,8 @@ export function SelectionBar({ count, allSelected, onClose, onSelectAll, onRenam
         {label}
       </ThemedText>
       <IconButton
-        icon="select_all"
-        label={allSelected ? 'All selected' : 'Select all'}
-        disabled={allSelected}
+        icon={allSelected ? 'deselect' : 'select_all'}
+        label={allSelected ? 'Unselect all' : 'Select all'}
         color={theme.text}
         pressedColor={theme.backgroundSelected}
         onPress={onSelectAll}
