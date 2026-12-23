@@ -1,6 +1,6 @@
 import type { ScannedVideo } from '@modules/vlc-player';
 
-import { getDatabase } from './connection';
+import { getDatabase, withWriteTransaction } from './connection';
 import { hashString } from './hash';
 import { RESUME_END_GUARD_MS, RESUME_MIN_MS, shouldPrune, type SyncOptions } from './shared';
 
@@ -92,7 +92,7 @@ export async function syncScannedVideos(
   const db = await getDatabase();
   const scanId = Date.now();
   let removed = 0;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     const existing = await txn.getFirstAsync<{ count: number }>(
       `SELECT COUNT(*) AS count FROM videos WHERE source = 'mediastore' AND deleted_at IS NULL`
     );

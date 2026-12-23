@@ -1,4 +1,4 @@
-import { getDatabase } from './connection';
+import { getDatabase, withWriteTransaction } from './connection';
 import { artKeyFor, type LibraryTrack } from './audio-queries';
 
 export type Playlist = {
@@ -81,7 +81,7 @@ export async function renamePlaylist(id: number, name: string): Promise<void> {
 /** Soft delete, matching the rest of the schema. The foreign key cascade does not fire for a soft delete, so the items are removed explicitly in the same transaction. */
 export async function deletePlaylist(id: number): Promise<void> {
   const db = await getDatabase();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     await txn.runAsync('DELETE FROM playlist_items WHERE playlist_id = ?', [id]);
     await txn.runAsync('UPDATE playlists SET deleted_at = ? WHERE id = ?', [Date.now(), id]);
   });
@@ -92,7 +92,7 @@ export async function addToPlaylist(playlistId: number, uris: readonly string[])
   if (uris.length === 0) return 0;
   const db = await getDatabase();
   let added = 0;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     const row = await txn.getFirstAsync<{ next: number }>(
       'SELECT COALESCE(MAX(sort), -1) + 1 AS next FROM playlist_items WHERE playlist_id = ?',
       [playlistId]
@@ -120,7 +120,7 @@ export async function removeFromPlaylist(playlistId: number, uri: string): Promi
 /** Rewrites the order from the list the screen shows, so one drag is one write. */
 export async function reorderPlaylist(playlistId: number, uris: readonly string[]): Promise<void> {
   const db = await getDatabase();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     for (const [sort, uri] of uris.entries()) {
       await txn.runAsync('UPDATE playlist_items SET sort = ? WHERE playlist_id = ? AND uri = ?', [sort, playlistId, uri]);
     }

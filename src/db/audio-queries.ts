@@ -1,6 +1,6 @@
 import type { ScannedAudio } from '@modules/vlc-player';
 
-import { getDatabase } from './connection';
+import { getDatabase, withWriteTransaction } from './connection';
 import { hashString } from './hash';
 import type { SortDirection } from './library-queries';
 import { shouldPrune, type SyncOptions } from './shared';
@@ -118,7 +118,7 @@ export async function syncScannedAudio(
   const db = await getDatabase();
   const scanId = Date.now();
   let removed = 0;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     const existing = await txn.getFirstAsync<{ count: number }>(
       `SELECT COUNT(*) AS count FROM audio WHERE source = 'mediastore' AND deleted_at IS NULL`
     );

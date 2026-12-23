@@ -1,6 +1,6 @@
 import type { FolderVideo } from '@modules/vlc-player';
 
-import { getDatabase } from './connection';
+import { getDatabase, withWriteTransaction } from './connection';
 import { hashString } from './hash';
 import { shouldPrune, type SyncOptions } from './shared';
 
@@ -41,7 +41,7 @@ export async function addFolderSource(treeUri: string, name: string): Promise<nu
 export async function removeFolderSource(id: number): Promise<void> {
   const db = await getDatabase();
   const now = Date.now();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     await txn.runAsync('UPDATE folder_sources SET deleted_at = ? WHERE id = ?', [now, id]);
     await txn.runAsync(
       `UPDATE videos SET deleted_at = ? WHERE source = 'saf' AND source_id = ? AND deleted_at IS NULL`,
@@ -63,7 +63,7 @@ export async function syncFolderVideos(
 ): Promise<number> {
   const db = await getDatabase();
   const scanId = Date.now();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     const existing = await txn.getFirstAsync<{ count: number }>(
       `SELECT COUNT(*) AS count FROM videos WHERE source = 'saf' AND source_id = ? AND deleted_at IS NULL`,
       [sourceId]

@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import { useAppDispatch } from '@/store';
 import { reconcilePendingOp } from '@/features/media-actions/reconcile';
+import { isMediaOpInFlight } from '@/features/media-actions/use-media-actions';
 import { libraryChanged, resolveLibraryPermission, scanLibrary } from '@/store/library-slice';
 
 /**
@@ -29,7 +30,7 @@ export function useLibrarySync() {
       .catch((error: unknown) => console.warn('[library] pending media operation not settled', error))
       .finally(() => refresh(true));
     const subscription = AppState.addEventListener('change', (status) => {
-      if (status === 'active') refresh(false);
+      if (status === 'active' && !isMediaOpInFlight()) refresh(false);
     });
     return () => subscription.remove();
   }, [dispatch]);

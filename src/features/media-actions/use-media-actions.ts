@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
 
 import { applyRename, clearPendingOp, savePendingOp, softDeleteMedia } from '@/db';
 import { isHandedOff } from '@/features/player/use-background-audio';
 import { store, useAppDispatch } from '@/store';
-import { libraryChanged, scanLibrary } from '@/store/library-slice';
-import { formatBytes, formatCount } from '@/utils/format';
+import { libraryChanged, refreshLibraryCounts, scanLibrary } from '@/store/library-slice';
+import { formatCount } from '@/utils/format';
 import VlcPlayer, {
   MediaOpError,
   audioQueueRemoveUris,
@@ -24,7 +23,7 @@ import { validateRename } from './rename-rules';
 export type MediaTarget = { uri: string; name: string; size: number; source: string };
 
 export type DeleteSummary = {
-  status: 'done' | 'partial' | 'cancelled' | 'failed' | 'unsupported_source' | 'unsupported' | 'busy' | 'dismissed';
+  status: 'done' | 'partial' | 'cancelled' | 'failed' | 'unsupported_source' | 'unsupported' | 'busy';
   deleted: number;
   failed: number;
   /** Text to show the user; null when nothing needs saying. */
@@ -37,13 +36,16 @@ export type RenameSummary =
 
 const NO_CAPABILITIES: MediaCapabilities = { apiLevel: 0, canDeleteMediaStore: false, canRenameMediaStore: false };
 const SCAN_WAIT_MS = 15_000;
+/** Coming back from Android's prompt resumes the app; that resume is not a reason to rescan. */
+const RESUME_QUIET_MS = 3000;
 
 let capabilities: Promise<MediaCapabilities> | null = null;
 let inFlight = false;
+let finishedAt = 0;
 
-/** True while a delete or rename of this app is running. */
+/** True while a delete or rename of this app is running, or has only just finished. */
 export function isMediaOpInFlight(): boolean {
-  return inFlight;
+  return inFlight || Date.now() - finishedAt < RESUME_QUIET_MS;
 }
 
 function loadCapabilities(): Promise<MediaCapabilities> {
@@ -64,24 +66,6 @@ export function useMediaCapabilities(): { canDelete: boolean; canRename: boolean
     };
   }, []);
   return { canDelete: value.canDeleteMediaStore, canRename: value.canRenameMediaStore };
-}
-
-function confirmDelete(kind: MediaKind, items: readonly MediaTarget[]): Promise<boolean> {
-  const noun = kind === 'video' ? 'video' : 'track';
-  const title = items.length === 1 ? `Delete "${items[0].name}"?` : `Delete ${formatCount(items.length, noun)}?`;
-  const total = items.reduce((sum, item) => sum + (item.size > 0 ? item.size : 0), 0);
-  const message = `${total > 0 ? `${formatBytes(total)} will be freed. ` : ''}This deletes the files from your phone permanently and cannot be undone.`;
-  return new Promise((resolve) => {
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        { text: 'Delete', style: 'destructive', onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) }
-    );
-  });
 }
 
 async function waitForScanIdle(): Promise<void> {
@@ -134,7 +118,6 @@ export function useMediaActions(kind: MediaKind) {
       if (inFlight) return { status: 'busy', deleted: 0, failed: 0, message: 'Another change is still running.' };
       inFlight = true;
       try {
-        if (!(await confirmDelete(kind, items))) return { status: 'dismissed', deleted: 0, failed: 0, message: null };
         const uris = [...new Set(items.map((item) => item.uri))];
         // Written first: if the app dies while the system prompt is up, the next launch settles what was deleted.
         await savePendingOp({ op: 'delete', kind, uris, startedAt: Date.now() });
@@ -153,14 +136,18 @@ export function useMediaActions(kind: MediaKind) {
         await stopUsers(kind, gone);
         await clearPendingOp();
         dispatch(libraryChanged());
-        await waitForScanIdle();
-        await dispatch(scanLibrary({ force: true }));
+        dispatch(refreshLibraryCounts());
+        // A scan that was already reading may write the deleted files back: rescan after it, without waiting here.
+        if (store.getState().library.scanStatus === 'scanning') {
+          waitForScanIdle().then(() => dispatch(scanLibrary({ force: true })));
+        }
         return summarize(kind, uris.length, result.deleted.length, result.failed.length, result.cancelled);
       } catch (error) {
         console.warn('[media] delete failed', error);
         return { status: 'failed', deleted: 0, failed: items.length, message: 'Could not delete the files.' };
       } finally {
         inFlight = false;
+        finishedAt = Date.now();
       }
     },
     [dispatch, kind]
@@ -193,6 +180,7 @@ export function useMediaActions(kind: MediaKind) {
         return { ok: false, field, message: mediaErrorMessage(error, 'Could not rename the file.') };
       } finally {
         inFlight = false;
+        finishedAt = Date.now();
       }
     },
     [dispatch, kind]

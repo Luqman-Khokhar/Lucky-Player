@@ -122,6 +122,12 @@ export const scanLibrary = createAsyncThunk(
   }
 );
 
+/** Recounts after rows changed without a scan. */
+export const refreshLibraryCounts = createAsyncThunk('library/counts', async () => ({
+  videoCount: await countVideos(),
+  trackCount: await countTracks(),
+}));
+
 /** Opens the folder picker, saves the folder and scans it. Resolves null when cancelled. */
 export const pickAndAddFolder = createAsyncThunk('library/addFolder', async () => {
   const picked = await VlcPlayer.pickFolder();
@@ -176,6 +182,10 @@ const librarySlice = createSlice({
       .addCase(scanLibrary.rejected, (state, action) => {
         state.scanStatus = 'error';
         state.scanError = action.error.message ?? 'Could not scan videos';
+      })
+      .addCase(refreshLibraryCounts.fulfilled, (state, action) => {
+        state.videoCount = action.payload.videoCount;
+        state.trackCount = action.payload.trackCount;
       })
       .addCase(pickAndAddFolder.fulfilled, (state, action) => {
         if (action.payload) state.version += 1;

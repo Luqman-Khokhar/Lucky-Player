@@ -1,6 +1,6 @@
 import type { MediaKind, RenameMediaResult } from '@modules/vlc-player';
 
-import { getDatabase } from './connection';
+import { getDatabase, withWriteTransaction } from './connection';
 import { getSetting, setSetting } from './queries';
 
 /** Rows per statement; keeps the bound-parameter count well under SQLite's limit. */
@@ -32,7 +32,7 @@ export async function softDeleteMedia(kind: MediaKind, uris: readonly string[]):
   const db = await getDatabase();
   const now = Date.now();
   let changed = 0;
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await withWriteTransaction(db, async (txn) => {
     for (let start = 0; start < unique.length; start += CHUNK) {
       const chunk = unique.slice(start, start + CHUNK);
       const marks = placeholders(chunk.length);
