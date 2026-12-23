@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from 'react';
-import { useEffect } from 'react';
-import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { BackHandler, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -32,6 +32,28 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
+  // A closed sheet leaves the tree: parked off screen, it can reappear stuck after a system dialog.
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // The window draws edge to edge, so Android does not resize it for the keyboard: lift the sheet instead.
+  useEffect(() => {
+    if (!mounted) return;
+    const shown = Keyboard.addListener('keyboardDidShow', (event) => setKeyboardHeight(event.endCoordinates.height));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+    return () => {
+      shown.remove();
+      hidden.remove();
+      setKeyboardHeight(0);
+    };
+  }, [mounted]);
+
+  useEffect(() => {
+    if (open) return;
+    const timer = setTimeout(() => setMounted(false), reduceMotion ? 0 : CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [open, reduceMotion]);
 
   useEffect(() => {
     progress.set(
@@ -55,6 +77,8 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - progress.get()) * SHEET_TRAVEL }],
   }));
+
+  if (!mounted) return null;
 
   return (
     <View
@@ -80,6 +104,7 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
             borderColor: theme.border,
             shadowColor: theme.shadow,
             paddingBottom: insets.bottom + Spacing.two,
+            bottom: keyboardHeight,
           },
           sheetStyle,
         ]}>
