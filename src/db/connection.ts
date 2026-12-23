@@ -164,6 +164,9 @@ async function openAndMigrate(): Promise<SQLite.SQLiteDatabase> {
     });
     version = next;
   }
+  // Single-statement writes wait their turn too. Transactions use their own objects, so they are not queued twice.
+  const runAsync = db.runAsync.bind(db) as (...args: unknown[]) => Promise<SQLite.SQLiteRunResult>;
+  db.runAsync = ((...args: unknown[]) => enqueueWrite(() => runAsync(...args))) as typeof db.runAsync;
   return db;
 }
 
@@ -173,6 +176,25 @@ export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
     throw error;
   });
   return databasePromise;
+}
+
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueWrite<T>(write: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(write);
+  writeQueue = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * Runs an exclusive transaction in turn with every other write. Each transaction gets its own connection, so a write
+ * that overlaps it (a rescan on resume while a delete or rename is being recorded) fails with "database is locked".
+ */
+export function withWriteTransaction(
+  db: SQLite.SQLiteDatabase,
+  task: Parameters<SQLite.SQLiteDatabase['withExclusiveTransactionAsync']>[0]
+): Promise<void> {
+  return enqueueWrite(() => db.withExclusiveTransactionAsync(task));
 }
 
 export async function initDatabase(): Promise<void> {
