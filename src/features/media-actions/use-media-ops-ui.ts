@@ -32,7 +32,8 @@ export function useMediaOpsUi<T extends MediaTarget>(kind: MediaKind, items: rea
   const runDelete = useCallback(
     async (list: readonly T[]) => {
       const result = await deleteItems(list);
-      if (result.status === 'dismissed') return;
+      // Refused at Android's prompt: keep the selection so it can be retried.
+      if (result.status === 'cancelled') return;
       setNotice(result.message);
       clear();
     },
@@ -87,7 +88,8 @@ export function useMediaOpsUi<T extends MediaTarget>(kind: MediaKind, items: rea
             count: selectedItems.length,
             allSelected: selectableUris.length > 0 && selectedItems.length >= selectableUris.length,
             onClose: clear,
-            onSelectAll: () => selectAll(selectableUris),
+            onSelectAll: () =>
+              selectableUris.length > 0 && selectedItems.length >= selectableUris.length ? clear() : selectAll(selectableUris),
             onRename: canRename && selectedItems.length === 1 ? () => startRename(selectedItems[0]) : undefined,
             onDelete: () => runDelete(selectedItems),
             canDelete,
