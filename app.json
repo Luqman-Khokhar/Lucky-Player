@@ -35,8 +35,9 @@
         }
       ],
       "expo-sqlite",
-      "expo-secure-store",
+      ["expo-secure-store", { "configureAndroidBackup": false }],
       "./plugins/with-picture-in-picture",
+      "./plugins/with-vault-backup-rules",
       [
         "expo-build-properties",
         {

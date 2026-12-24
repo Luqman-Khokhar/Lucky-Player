@@ -16,6 +16,7 @@ import { PlaybackSettingsSection } from './playback-settings-section';
 import { SettingsRow, SettingsSection } from './settings-section';
 import { SoundSettingsSection } from './sound-settings-section';
 import { SubtitleSettingsSection } from './subtitle-settings-section';
+import { VaultSettingsSection } from './vault-settings-section';
 
 export function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -28,6 +29,7 @@ export function SettingsScreen() {
           <AppearanceSettingsSection />
           <LibrarySettingsSection />
           <FolderSourcesSection />
+          <VaultSettingsSection />
           <PlaybackSettingsSection />
           <SubtitleSettingsSection />
           <SoundSettingsSection />

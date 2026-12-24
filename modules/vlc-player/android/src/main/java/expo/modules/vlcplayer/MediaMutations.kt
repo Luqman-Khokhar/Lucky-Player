@@ -24,7 +24,7 @@ object MediaMutations {
   private const val DELETE_CHUNK = 300
   private const val QUERY_CHUNK = 500
   private const val MAX_NAME_BYTES = 255
-  private val URI_PATTERN = Regex("^content://media/external[^/]*/(video|audio)/media/(\\d+)$")
+  private val URI_PATTERN = Regex("^content://media/external[^/]*/(video|audio|images)/media/(\\d+)$")
   private const val FORBIDDEN_NAME_CHARS = "/\\:*?\"<>|"
 
   private val VIDEO_MIME = mapOf(
@@ -87,10 +87,12 @@ object MediaMutations {
 
   private fun collection(kind: String): Uri =
     if (kind == "audio") MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    else if (kind == "images") MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
     else MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
   private fun requireKind(kind: String) {
-    if (kind != "video" && kind != "audio") throw MediaException("ERR_INVALID_URI", "Unknown media kind")
+    // "images" can only be deleted: the vault removes photos it has copied.
+    if (kind != "video" && kind != "audio" && kind != "images") throw MediaException("ERR_INVALID_URI", "Unknown media kind")
   }
 
   fun parseUri(uri: String, kind: String): ParsedUri {
@@ -138,6 +140,7 @@ object MediaMutations {
 
   fun validateName(base: String, extension: String, kind: String): String {
     requireKind(kind)
+    if (kind == "images") throw MediaException("ERR_UNSUPPORTED", "Photos cannot be renamed here")
     val name = base.trim()
     if (name.isEmpty()) throw MediaException("ERR_NAME_INVALID", "The name is empty")
     if (name == "." || name == "..") throw MediaException("ERR_NAME_INVALID", "That name is not allowed")

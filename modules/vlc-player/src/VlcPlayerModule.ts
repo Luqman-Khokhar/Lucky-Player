@@ -144,7 +144,7 @@ declare class VlcPlayerModule extends NativeModule<VlcPlayerModuleEvents> {
 
   /** Optional: an app build from before media delete and rename does not have these. Use the wrappers below. */
   getMediaCapabilities?(): Promise<MediaCapabilities>;
-  deleteMedia?(uris: string[], kind: MediaKind): Promise<DeleteMediaResult>;
+  deleteMedia?(uris: string[], kind: MediaKind | 'images'): Promise<DeleteMediaResult>;
   renameMedia?(uri: string, baseName: string, extension: string, kind: MediaKind): Promise<RenameMediaResult>;
   checkMediaExists?(uris: string[]): Promise<string[]>;
   audioQueueRemoveUris?(urisJson: string): Promise<void>;
@@ -189,7 +189,7 @@ export async function getMediaCapabilities(): Promise<MediaCapabilities> {
 }
 
 /** Permanently deletes MediaStore files after the system confirmation. Rejects with MediaOpError. */
-export async function deleteMedia(uris: string[], kind: MediaKind): Promise<DeleteMediaResult> {
+export async function deleteMedia(uris: string[], kind: MediaKind | 'images'): Promise<DeleteMediaResult> {
   if (typeof VlcPlayer.deleteMedia !== 'function') throw unsupported();
   try {
     return await VlcPlayer.deleteMedia(uris, kind);

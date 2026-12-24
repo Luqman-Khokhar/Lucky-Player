@@ -6,7 +6,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 type TextFieldProps = Pick<
   TextInputProps,
-  'value' | 'onChangeText' | 'placeholder' | 'autoFocus' | 'autoCapitalize' | 'maxLength' | 'editable' | 'onSubmitEditing' | 'returnKeyType' | 'selectTextOnFocus'
+  'value' | 'onChangeText' | 'placeholder' | 'autoFocus' | 'autoCapitalize' | 'maxLength' | 'editable' | 'onSubmitEditing' | 'returnKeyType' | 'selectTextOnFocus' | 'secureTextEntry' | 'keyboardType'
 > & {
   label: string;
   /** Shown under the field in the danger color with an icon-free text prefix, and read out with the field. */
