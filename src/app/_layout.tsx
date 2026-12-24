@@ -134,6 +134,8 @@ export default function RootLayout() {
             <Stack.Screen name="playlist/[id]" />
             <Stack.Screen name="queue" />
             <Stack.Screen name="appearance" />
+            <Stack.Screen name="vault/index" />
+            <Stack.Screen name="vault/settings" />
             <Stack.Screen name="cast" />
             <Stack.Screen name="cast-remote" options={{ animation: 'fade' }} />
           </Stack>
